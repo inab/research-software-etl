@@ -9,10 +9,16 @@ from infrastructure.config import PipelineConfig
 from infrastructure.db.repositories import Repositories, from_config
 
 
-def update_tool_licenses(repos: Repositories, write_batch_size: int = 1000):
+def update_tool_licenses(
+    repos: Repositories, write_batch_size: int = 1000, staging: bool = False
+):
     """
     Map tool licenses to SPDX when possible, add SPDX URLs, remove duplicates,
     and persist the normalized license list back to the database.
+
+    ``staging`` normalizes the staging collection merge just built instead of
+    the live one. That is what ``rsetl run`` does: the normalized collection is
+    then indexed and promoted in one piece, and the live one is never rewritten.
 
     Reads only each tool's ``_id`` and ``data.license`` (a projected stream, not
     the whole ~50k documents) in large cursor batches, and flushes the changed
@@ -26,15 +32,16 @@ def update_tool_licenses(repos: Repositories, write_batch_size: int = 1000):
     unchanged = 0
     errors = 0
 
+    tools = repos.tools_staging if staging else repos.tools
     pending: dict = {}
 
     def flush():
         if pending:
-            repos.tools.bulk_set_licenses(pending)
+            tools.bulk_set_licenses(pending)
             pending.clear()
 
     projection = {"_id": 1, "data.license": 1}
-    for tool in repos.tools.iter_projected({}, projection, batch_size=read_batch_size):
+    for tool in tools.iter_projected({}, projection, batch_size=read_batch_size):
         total += 1
 
         try:
@@ -81,6 +88,14 @@ def main():
         help="File containing environment variables to be set before running",
         default=".env",
     )
+    parser.add_argument(
+        "--staging",
+        help=(
+            "Normalize the staging collection merge built (before it is promoted) "
+            "instead of the live tools collection."
+        ),
+        action="store_true",
+    )
     args = parser.parse_args()
 
     load_dotenv(args.env_file)
@@ -88,7 +103,15 @@ def main():
     config = PipelineConfig.from_env()
     repos = from_config(config)
 
-    update_tool_licenses(repos)
+    if args.staging and not repos.tools_staging.exists():
+        # iter_projected over a missing collection yields nothing, which would
+        # "succeed" having normalized no tools at all.
+        raise SystemExit(
+            f"Staging collection '{config.tools_staging_collection}' does not "
+            "exist. Run the merge stage first."
+        )
+
+    update_tool_licenses(repos, staging=args.staging)
 
 
 if __name__ == "__main__":

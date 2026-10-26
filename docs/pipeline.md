@@ -70,15 +70,16 @@ The full pipeline is composed of the following stages, in execution order:
 | — | **JSON to JSONL conversion** | `scripts/utils/json_to_jsonl.py` | Converts conflict and block files into JSONL format. | — |
 | 4 | **Disambiguation** | `src.adapters.cli.integration.disambiguation` | Resolves conflicts using heuristics and LLM-based agreement scoring. Can generate manual-review issues for unresolved cases. | Gepeto, GitHub, GitLab |
 | 5 | **Human updates** | `src.adapters.cli.integration.update_disambiguation_after_human_resolution` | Integrates curator decisions from `human_annotations/` into the disambiguation output. | Git |
-| 6 | **Merge** | `src.adapters.cli.integration.merge_entries` | Consolidates resolved records into unified software entries, carrying each tool's `_id` over from the previous run and promoting them into the live collection. See [Tool identity & collection promotion](#tool-identity-collection-promotion). | MongoDB |
-| 7 | **License normalization** | `src.adapters.cli.post_transformation.normalize_licenses` | Maps license information to standardized SPDX identifiers. Runs **after** merge — it rewrites `data.license` in the live `tools` collection, which merge rebuilds every run. | MongoDB |
-| 8 | **Reindex** | `src.adapters.cli.integration.reindex` | Asks the Observatory API to rebuild the `tools` collection's search/filter indexes, which promotion leaves with only `_id`. See [Tool indexes & reindexing](#tool-indexes-reindexing). | Observatory API |
-| 9 | **FAIRsoft scoring** | `src.adapters.cli.fair_scores` | Computes FAIRsoft indicators and scores for software entries. Incremental by default (only tools whose `last_updated_at` is within `--updated-within-days`). | MongoDB |
-| 10 | **Statistics** | `src.adapters.cli.generate_stats` | Computes descriptive statistics for Observatory dashboards. | MongoDB |
-| 11 | **Similarity** | `src.adapters.cli.similarity` | Embeds tool descriptions using `gte-modernbert-base` and precomputes the top-10 nearest neighbours per tool, stored in `similaritiesDev` to power "similar software" recommendations. | MongoDB, HuggingFace (model download) |
+| 6 | **Merge** | `src.adapters.cli.integration.merge_entries` | Consolidates resolved records into unified software entries, carrying each tool's `_id` over from the previous run, into the staging collection. See [Tool identity & collection promotion](#tool-identity-collection-promotion). | MongoDB |
+| 7 | **License normalization** | `src.adapters.cli.post_transformation.normalize_licenses` | Maps license information to standardized SPDX identifiers. Runs **after** merge — it rewrites `data.license` in the staging collection merge just built. | MongoDB |
+| 8 | **Reindex** | `src.adapters.cli.integration.reindex` | Asks the Observatory API to build the search/filter indexes on the staging collection, before it goes live. See [Tool indexes & reindexing](#tool-indexes-reindexing). | Observatory API |
+| 9 | **Promote** | `src.adapters.cli.integration.promote` | Archives the live `tools` collection and renames the staging one into its place. | MongoDB |
+| 10 | **FAIRsoft scoring** | `src.adapters.cli.fair_scores` | Computes FAIRsoft indicators and scores for software entries. Incremental by default (only tools whose `last_updated_at` is within `--updated-within-days`). | MongoDB |
+| 11 | **Statistics** | `src.adapters.cli.generate_stats` | Computes descriptive statistics for Observatory dashboards. | MongoDB |
+| 12 | **Similarity** | `src.adapters.cli.similarity` | Embeds tool descriptions using `gte-modernbert-base` and precomputes the top-10 nearest neighbours per tool, stored in `similaritiesDev` to power "similar software" recommendations. | MongoDB, HuggingFace (model download) |
 
 !!! note "Stage order"
-    License normalization and reindex run **after** merge, and FAIRsoft scoring runs **before** statistics. The `STAGES` list in `src/adapters/cli/pipeline_full.py` is the source of truth (`… merge → license-normalization → reindex → fairsoft → stats → similarity`).
+    License normalization and reindex run **after** merge and **before** promote, so the collection that goes live is already normalized and indexed. FAIRsoft scoring runs **before** statistics. The `STAGES` list in `src/adapters/cli/pipeline_full.py` is the source of truth (`… merge → license-normalization → reindex → promote → fairsoft → stats → similarity`).
 
 !!! note "Incremental by default"
     Transformation and FAIRsoft scoring only process entries changed within the last `--updated-within-days` days (default `30`); pass `--updated-within-days 0` for a full pass. This works because merge only bumps a tool's `last_updated_at` when its content actually changes (see [Tool identity & collection promotion](#tool-identity-collection-promotion)).
@@ -109,11 +110,12 @@ This executes:
 - `merge`
 - `license-normalization`
 - `reindex`
+- `promote`
 - `fairsoft`
 - `stats`
 - `similarity`
 
-unless one of those stages is skipped with a command-line option. `reindex` is skipped automatically when merge is (`--no-merge`).
+unless one of those stages is skipped with a command-line option. `reindex` and `promote` are skipped automatically when merge is (`--no-merge`).
 
 ### Full automatic run
 
@@ -213,14 +215,17 @@ rsetl rollback <run_id>
 
 ## Tool indexes & reindexing
 
-Promotion renames the old `tools` collection to the archive (which keeps its indexes) and swaps in the staging collection that merge built with plain inserts — so the freshly-promoted live collection has **only its `_id` index**. That breaks the API's `/search` (`text index required for $text query`) and turns filtered searches into collection scans.
+Merge builds the staging collection with plain inserts, so it has **only its `_id` index**. Promoted like that, it would break the API's `/search` (`text index required for $text query`) and turn filtered searches into collection scans.
 
-The index *definitions* live in the API repository (they encode its query shapes and a collation the search route must match), so the pipeline does not own them. The **reindex** stage POSTs to the API's admin reindex endpoint via `ObservatoryApiClient`, and the API rebuilds them. It runs right after license normalization, and only when merge does — it is skipped automatically under `--no-merge`.
+MongoDB's `renameCollection` keeps a collection's indexes, so the pipeline indexes staging **before** promoting it: `merge → license-normalization → reindex → promote`. The live collection keeps serving, indexed, until the swap, and the collection swapped in is already indexed. Only the millisecond gap between the promote stage's two renames remains.
 
-Two failure rules protect against a broken live collection:
+The index *definitions* live in the API repository (they encode its query shapes and a collation the search route must match), so the pipeline does not own them. The **reindex** stage POSTs to the API's admin reindex endpoint via `ObservatoryApiClient`, naming the staging collection, and the API builds them. The API accepts only its `TOOLS` collection and `TOOLS` + `_next`, and only if it exists, so the pipeline's staging collection name must follow that rule.
 
-- A missing `OBSERVATORY_ADMIN_TOKEN` is checked **before** merge runs, so a misconfiguration can't promote a collection it then can't reindex.
-- A reindex API call that fails at run time only **warns and exits 0** — the collection is already live, and the API re-ensures its indexes on the next restart.
+Failure rules:
+
+- A missing `OBSERVATORY_ADMIN_TOKEN` is checked **before** merge runs.
+- A reindex of staging that fails, or whose response names a different collection (an API too old to know the `collection` field indexes the live one instead), **fails the run before promote**. The live collection is left as it was; fix the cause and resume with `rsetl run --resume-run <run_id> --from-stage reindex`.
+- `rsetl run --only reindex` indexes the **live** collection, as a repair. There, an API failure only **warns and exits 0**: the collection is already live, and the API re-ensures its indexes on the next restart.
 
 Rollback (`rsetl rollback <run_id>`) needs no reindex: it restores the archive, indexes and all.
 

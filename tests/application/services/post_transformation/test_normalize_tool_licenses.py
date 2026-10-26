@@ -126,6 +126,23 @@ def test_update_tool_licenses_writes_back_only_what_changed(db):
     ]
 
 
+def test_update_tool_licenses_on_staging_leaves_live_alone(db):
+    # `rsetl run` normalizes the collection merge just built, before promoting it.
+    db.insert_one("tools", {"_id": "live", "data": {"license": [{"name": "Expat"}]}})
+    db.insert_one(
+        "tools_next", {"_id": "new", "data": {"license": [{"name": "Expat"}]}}
+    )
+    repos = fake_repos(db, tools=True, tools_staging=True, license_mapping=True)
+
+    summary = update_tool_licenses(repos, staging=True)
+
+    assert summary["updated"] == 1
+    assert repos.tools_staging.get_all()[0]["data"]["license"] == [
+        {"name": "MIT", "url": "https://spdx.org/licenses/MIT.html"}
+    ]
+    assert repos.tools.get_all()[0]["data"]["license"] == [{"name": "Expat"}]
+
+
 def test_update_tool_licenses_flushes_every_batch(db, monkeypatch):
     """All changed tools are written even when they span several write batches."""
     for i in range(5):

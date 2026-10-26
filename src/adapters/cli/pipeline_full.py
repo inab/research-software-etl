@@ -25,15 +25,22 @@ STAGES = [
     "json_to_jsonl",
     "disambiguation",
     "human_updates",
+    # Merge only *builds* the staging tools collection; `promote` swaps it in.
+    # Everything between them finishes staging while the live collection keeps
+    # serving, so promotion hands the API a collection that is already
+    # normalized and indexed (renameCollection keeps indexes).
     "merge",
     # License normalization must run *after* merge: it rewrites `data.license`
-    # in the live `tools` collection (SPDX mapping + dedup). Merge rebuilds that
-    # collection from `pretools` every run, so normalizing before merge (its old
-    # position, right after transformation) sanitized the *previous* run's tools
-    # only to have merge overwrite them again. See CLAUDE.md and the docstring in
-    # normalize_licenses.py -- the stage iterates `repos.tools`, never pretools.
+    # in the tools collection merge rebuilds from `pretools` every run, so
+    # normalizing before merge (its old position, right after transformation)
+    # sanitized the *previous* run's tools only to have merge overwrite them
+    # again. In a run that builds or promotes staging it rewrites staging; see
+    # _targets_staging.
     "license-normalization",
+    # The API builds the indexes on staging; a failure stops the run before
+    # promote, leaving the live collection as it was.
     "reindex",
+    "promote",
     "fairsoft",
     "stats",
     "similarity",
@@ -150,14 +157,25 @@ def _resolve_selected_stages(
         selected.remove("remove_opeb_metrics")
     if not human_updates and "human_updates" in selected:
         selected.remove("human_updates")
-    if not do_merge_to_db and "merge" in selected:
-        selected.remove("merge")
-    # Reindex rebuilds the promoted collection's indexes; if merge is skipped
-    # nothing was promoted, so there is nothing to reindex.
-    if not do_merge_to_db and "reindex" in selected:
-        selected.remove("reindex")
+    # Reindex and promote finish and swap in the collection merge builds; with
+    # merge skipped there is nothing for them to act on.
+    if not do_merge_to_db:
+        for stage in ("merge", "reindex", "promote"):
+            if stage in selected:
+                selected.remove(stage)
 
     return selected
+
+
+def _targets_staging(selected_stages: list[str]) -> bool:
+    """
+    Whether license-normalization and reindex act on the staging collection.
+
+    They do whenever this invocation builds staging (merge) or swaps it in
+    (promote) -- including a resume from between the two. Run on their own
+    (`--only reindex`), they act on the live collection, as a repair.
+    """
+    return "merge" in selected_stages or "promote" in selected_stages
 
 
 def _resolve_resume_run_dir(resume_run: str | Path, runs_root: Path) -> Path:
@@ -299,10 +317,16 @@ def run_full(
     )
 
     # Reindex needs the admin token. Check it before any stage runs, so a missing
-    # token fails here rather than after merge has already promoted a collection
-    # whose indexes would then be left unbuilt.
+    # token fails here rather than hours later, after merge.
     if "reindex" in selected_stages:
         _require_env(["OBSERVATORY_ADMIN_TOKEN"])
+    on_staging = _targets_staging(selected_stages)
+    staging_flag = ["--staging"] if on_staging else []
+    if "promote" in selected_stages and "reindex" not in selected_stages:
+        print(
+            "⚠️  Promoting without the reindex stage: unless staging was already "
+            "indexed, /search breaks until `rsetl run --only reindex` or an API restart."
+        )
 
     if is_resume:
         _check_prerequisites_for_selected_stages(
@@ -518,11 +542,11 @@ def run_full(
                 "src.adapters.cli.integration.merge_entries",
                 "--disambiguated-blocks-file",
                 str(disambiguation_out_file),
-                # Merge builds into a staging collection and promotes it, archiving
-                # the previous one as <prefix><run_id>. `rsetl rollback <run_id>`
-                # puts it back.
                 "--run-id",
                 run_id,
+                # Build staging only. The promote stage swaps it in once it is
+                # normalized and indexed.
+                "--no-promote",
             ],
             cwd=wd,
         )
@@ -545,6 +569,7 @@ def run_full(
                 python_exe,
                 "-m",
                 "src.adapters.cli.post_transformation.normalize_licenses",
+                *staging_flag,
             ],
             cwd=wd,
         )
@@ -553,11 +578,39 @@ def run_full(
     if should_run("reindex"):
         print("=== Stage: reindex ===")
         _require_env(["OBSERVATORY_ADMIN_TOKEN"])
+        # On staging, a failure exits non-zero and _run stops the run here,
+        # before promote: the live collection is left as it was.
         _run(
-            [python_exe, "-m", "src.adapters.cli.integration.reindex"],
+            [python_exe, "-m", "src.adapters.cli.integration.reindex", *staging_flag],
             cwd=wd,
         )
         executed_stages.append("reindex")
+
+    if should_run("promote"):
+        print("=== Stage: promote ===")
+        _require_env(
+            [
+                "MONGO_HOST",
+                "MONGO_PORT",
+                "MONGO_USER",
+                "MONGO_PWD",
+                "MONGO_AUTH_SRC",
+                "MONGO_DB",
+            ]
+        )
+        # Archives the live collection as <prefix><run_id> and renames staging
+        # into place. `rsetl rollback <run_id>` puts the archive back.
+        _run(
+            [
+                python_exe,
+                "-m",
+                "src.adapters.cli.integration.promote",
+                "--run-id",
+                run_id,
+            ],
+            cwd=wd,
+        )
+        executed_stages.append("promote")
 
     if should_run("fairsoft"):
         print("=== Stage: fairsoft ===")

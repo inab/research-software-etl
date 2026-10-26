@@ -1,14 +1,20 @@
 """
 Stage-ordering guards for the full pipeline.
 
-`license-normalization` rewrites `data.license` in the live `tools` collection,
-which merge rebuilds from `pretools` every run. Normalizing before merge only
-sanitized the previous run's tools, so the stage must run *after* merge. These
+`license-normalization` rewrites `data.license` in the `tools` collection, which
+merge rebuilds from `pretools` every run. Normalizing before merge only
+sanitized the previous run's tools, so the stage must run *after* merge. Merge
+builds a staging collection that normalization and reindex finish before
+`promote` swaps it in, so `/search` never sees an unindexed collection. These
 tests pin that ordering and the derived `--from-stage/--until` semantics, which
 key off STAGES.index().
 """
 
-from adapters.cli.pipeline_full import STAGES, _resolve_selected_stages
+from adapters.cli.pipeline_full import (
+    STAGES,
+    _resolve_selected_stages,
+    _targets_staging,
+)
 
 
 def test_license_normalization_runs_after_merge():
@@ -36,8 +42,37 @@ def test_until_merge_excludes_license_normalization():
 
 
 def test_skipping_merge_leaves_license_normalization_selectable():
-    # license-normalization is not coupled to merge the way reindex is.
+    # license-normalization is not coupled to merge the way reindex and promote are.
     selected = _resolve_selected_stages(do_merge_to_db=False)
     assert "merge" not in selected
     assert "reindex" not in selected
+    assert "promote" not in selected
     assert "license-normalization" in selected
+
+
+def test_staging_is_finished_before_it_is_promoted():
+    # Normalized and indexed while still staging: renameCollection keeps indexes,
+    # so the live collection never goes without them.
+    order = [STAGES.index(s) for s in ("merge", "license-normalization", "reindex", "promote")]
+    assert order == sorted(order)
+
+
+def test_promote_runs_before_the_stages_that_read_live_tools():
+    for stage in ("fairsoft", "stats", "similarity"):
+        assert STAGES.index("promote") < STAGES.index(stage)
+
+
+def test_full_run_targets_staging():
+    assert _targets_staging(_resolve_selected_stages())
+
+
+def test_resume_between_merge_and_promote_targets_staging():
+    assert _targets_staging(_resolve_selected_stages(from_stage="reindex"))
+    assert _targets_staging(_resolve_selected_stages(until_stage="license-normalization"))
+
+
+def test_stage_run_alone_targets_live():
+    # `--only reindex` is the repair path for a collection promoted without indexes.
+    assert not _targets_staging(_resolve_selected_stages(only_stage="reindex"))
+    assert not _targets_staging(_resolve_selected_stages(only_stage="license-normalization"))
+    assert not _targets_staging(_resolve_selected_stages(do_merge_to_db=False))

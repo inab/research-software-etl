@@ -34,9 +34,10 @@ The pipeline supports the following stage names, in execution order:
 * `json_to_jsonl`
 * `disambiguation`
 * `human_updates`
-* `merge`
-* `license-normalization` — runs **after** merge (rewrites `data.license` in the live `tools` collection).
-* `reindex` — rebuilds the `tools` search/filter indexes via the Observatory API; runs only when merge does.
+* `merge` — builds the new tools into the staging collection; the live one keeps serving.
+* `license-normalization` — runs **after** merge; rewrites `data.license` in the staging collection (in the live one when run alone with `--only`).
+* `reindex` — has the Observatory API build the search/filter indexes on the staging collection; a failure stops the run before `promote`.
+* `promote` — archives the live `tools` collection and renames the staging one, already indexed, into its place.
 * `fairsoft`
 * `stats`
 * `similarity`
@@ -82,7 +83,8 @@ rsetl run --only similarity
 * Resumed runs append a new execution record to the existing `manifest.json`.
 * When resuming, required input files for the selected stages must already exist.
 * The `remove_opeb_metrics`, `human_updates`, and `merge` stages can be skipped with their corresponding options.
-* `reindex` is coupled to `merge`: it is skipped automatically under `--no-merge`, and a missing `OBSERVATORY_ADMIN_TOKEN` aborts the run **before** merge so a promoted collection can't be left unindexed.
+* `reindex` and `promote` are coupled to `merge`: they are skipped automatically under `--no-merge`, and a missing `OBSERVATORY_ADMIN_TOKEN` aborts the run **before** merge.
+* `rsetl run --only reindex` indexes the **live** collection instead — the repair for a collection that was promoted without indexes.
 * `--dry-run-disambiguation` only affects the `disambiguation` stage.
 
 ---

@@ -69,18 +69,20 @@ src/
 **Pipeline stages (in order):**
 
 1. **Transformation** — fetch raw entries from MongoDB source collections, standardize to `PretoolsEntryModel`, write to `pretools` collection
-2. **License normalization** — map license strings to SPDX identifiers
-3. **Grouping & recovery** — cluster related records by repo URL and name; recover entries shared across groups
-4. **Remove OEB metrics** (optional) — drop low-information OpenEBench metrics
-5. **Conflict detection** — find duplicates/inconsistencies within groups
-6. **Simplification** — reduce block complexity
-7. **JSON→JSONL conversion** — prepare for downstream processing
-8. **Disambiguation** — resolve conflicts via heuristics and LLM-assisted scoring; ambiguous cases create GitHub issues for curators
-9. **Human updates** (optional) — apply curator decisions stored as Git annotations
-10. **Merge** — produce the final tool entries, carrying each one's `_id` over from the run before, and promote them into the `tools` collection (see *Tool identity* below)
-11. **Reindex** — ask the observatory API to rebuild the `tools` collection's search/filter indexes. Merge promotes a freshly-built collection that has only its `_id` index, so `/search` is broken until this runs (see *Tool indexes* below). Skipped when merge is (`--no-merge`); coupled to it in `_resolve_selected_stages`
-12. **FAIRsoft scores** — calculate FAIR compliance metrics per tool (via the `fairsoft-core` engine). Incremental by default: `fair_scores` only scores tools whose `last_updated_at` falls within `--updated-within-days` (default 30), mirroring the transformation stage. `--updated-within-days 0` scores every tool. This works because merge only bumps a tool's `last_updated_at` when its content actually changed (see *Tool identity*)
-13. **Statistics** — aggregate metrics for visualization
+2. **Grouping & recovery** — cluster related records by repo URL and name; recover entries shared across groups
+3. **Remove OEB metrics** (optional) — drop low-information OpenEBench metrics
+4. **Conflict detection** — find duplicates/inconsistencies within groups
+5. **Simplification** — reduce block complexity
+6. **JSON→JSONL conversion** — prepare for downstream processing
+7. **Disambiguation** — resolve conflicts via heuristics and LLM-assisted scoring; ambiguous cases create GitHub issues for curators
+8. **Human updates** (optional) — apply curator decisions stored as Git annotations
+9. **Merge** — produce the final tool entries, carrying each one's `_id` over from the run before, into the *staging* collection `tools_staging` (see *Tool identity* below). In `rsetl run` merge only builds; `promote` swaps it in
+10. **License normalization** — map license strings to SPDX identifiers, in the staging collection (`--staging`)
+11. **Reindex** — ask the observatory API to build the search/filter indexes on the staging collection (see *Tool indexes* below)
+12. **Promote** — archive the live `tools` collection and rename staging into its place (`finalize_run`). Merge, reindex and promote are coupled in `_resolve_selected_stages`: `--no-merge` skips all three
+13. **FAIRsoft scores** — calculate FAIR compliance metrics per tool (via the `fairsoft-core` engine). Incremental by default: `fair_scores` only scores tools whose `last_updated_at` falls within `--updated-within-days` (default 30), mirroring the transformation stage. `--updated-within-days 0` scores every tool. This works because merge only bumps a tool's `last_updated_at` when its content actually changed (see *Tool identity*)
+14. **Statistics** — aggregate metrics for visualization
+15. **Similarity** — precompute nearest neighbours per tool
 
 **Run management:** Each execution creates a timestamped directory under `data/integration/runs/<YYYYMMDDTHHMMSSZ-<git_sha>[-tag]>/` with a `manifest.json` tracking stage inputs, outputs, and completion state. `--resume-run` uses this manifest to skip completed stages. `data/integration/runs/latest` symlinks to the most recent run.
 
@@ -134,13 +136,17 @@ A tool's lineage is its `source` list — the pretools entries it was merged fro
 
 A tool document carries two timestamps named to match pretools: `created_at` (set once, when the tool first appears, and carried forward by every successor) and `last_updated_at` (the last merge that changed its content — see *Content fingerprint* below). These replaced the earlier `first_seen` / `timestamp` fields; `previous_tool_from_document` still reads the old names so a collection written before the rename carries its dates across the first post-rename run. The tool `source` field is lineage (a list of pretools ids), unrelated to pretools' own `source`.
 
-Merge therefore cannot write into the live collection: it is what the new entries inherit from. It builds into `tools_staging` (`toolsDev_next`), then `finalize_run` archives the live collection as `toolsDev_archive_<run_id>` and promotes staging in its place — two atomic renames. `rsetl rollback <run_id>` reverses it. Use `--no-promote` to build the staging collection without swapping it in.
+Merge therefore cannot write into the live collection: it is what the new entries inherit from. It builds into `tools_staging` (`toolsDev_next`), then `finalize_run` archives the live collection as `toolsDev_archive_<run_id>` and promotes staging in its place — two atomic renames. `rsetl rollback <run_id>` reverses it. The merge CLI on its own builds and promotes; `--no-promote` builds only. `rsetl run` always passes `--no-promote` and runs `finalize_run` as its own `promote` stage, after license normalization and reindex have finished staging.
 
 The merge stage prints `preserved / new / retired / contested`. **`contested` is the number to watch**: it counts tools where the oldest ancestor won over one that shared more lineage. If it is not near zero on a real run, the ordering above deserves a second look.
 
 **Content fingerprint (change detection).** A tool's update time used to be set to `now()` on every merge, so it was a "this run touched it" marker, not a "content changed" one — which made the FAIR stage (keyed on it) recompute every tool every run. Merge now stores a `content_hash` on each tool (`content_hash` in `tool_identity.py`: an order-insensitive fingerprint of `data`, because the merge validators call `list(set(...))` and list order is not stable run to run). When a merged tool's hash matches the ancestor it continues, it **keeps the ancestor's `last_updated_at`**; only genuinely changed tools get a fresh one. That is what makes incremental FAIR (above) correct. Caveat: the hash covers a tool's own `data` (including its publication id list), not the contents of the linked publication documents — a publication whose metadata changes without any change to the tool will not bump the tool's `last_updated_at`.
 
-**Tool indexes (the `reindex` stage).** Promotion renames the old `tools` collection to the archive (which *keeps* its indexes — `renameCollection` preserves them) and swaps in the staging collection merge built by plain inserts, so the live collection is left with only its `_id` index. That breaks the API's `/search` (`text index required for $text query`) and turns filtered searches into collection scans. The index *definitions* live in the API repo (they encode its query shapes and a collation that must match the search route), so the pipeline does not own them: the `reindex` stage (`adapters/cli/integration/reindex.py`) POSTs to the API's admin reindex endpoint via `ObservatoryApiClient`, and the API rebuilds them. It runs right after merge, and only when merge does (skipped under `--no-merge`). Rollback needs no reindex — it restores the archive, indexes and all. Two failure rules: a missing `OBSERVATORY_ADMIN_TOKEN` is checked *before* merge runs (in `run_full`) so a misconfig can't promote a collection it then can't reindex; an API call that fails at run time only *warns and exits 0*, because the collection is already live and the API re-ensures indexes on its next restart anyway.
+**Tool indexes (the `reindex` stage).** Merge builds staging by plain inserts, so it has only its `_id` index; promoted like that, it breaks the API's `/search` (`text index required for $text query`) and turns filtered searches into collection scans. `renameCollection` *keeps* indexes, so `rsetl run` indexes staging **before** promoting it: `merge → license-normalization → reindex → promote`, and the live collection is never unindexed (only the millisecond gap between `finalize_run`'s two renames remains). The index *definitions* live in the API repo (they encode its query shapes and a collation that must match the search route), so the pipeline does not own them: the `reindex` stage (`adapters/cli/integration/reindex.py`) POSTs to the API's admin reindex endpoint via `ObservatoryApiClient` with `collection: <tools_staging_collection>`, and the API builds them. The API accepts only `<TOOLS>` and `<TOOLS>_next` (400) for a collection that exists (404), so the staging name must stay the API's `TOOLS` + `_next`.
+
+- *Staging mode* (`--staging`; `_targets_staging` — whenever the invocation includes merge or promote, so also a resume between them): any failure exits 1, which stops the run **before** promote and leaves the live collection as it was. The stage also checks the response's `tools.collection` is the staging name, because an API predating the `collection` field ignores it and indexes the live collection with a 200.
+- *Live mode* (`rsetl run --only reindex`): repair for a collection promoted without indexes; an API failure only warns and exits 0.
+- A missing `OBSERVATORY_ADMIN_TOKEN` is checked *before* merge runs (in `run_full`). Rollback needs no reindex — it restores the archive, indexes and all.
 
 **Synthetic queries (semantic search) — not yet a pipeline stage.**
 

@@ -7,9 +7,10 @@ Merge builds into a staging collection so the live one stays readable throughout
     toolsDev      -> toolsDev_archive_<run_id>
     toolsDev_next -> toolsDev
 
-Each rename is atomic in MongoDB. There is a brief window between the two where
-the live collection does not exist; the tools collection is read by dashboards,
-not by a latency-sensitive API, so that gap is acceptable.
+Each rename is atomic in MongoDB and keeps the collection's indexes, which is why
+``rsetl run`` has the API index staging before this runs. There is a brief
+window between the two renames (milliseconds) where the live collection does not
+exist; that gap is accepted.
 
 The archive is what makes ``rollback`` possible, and it is the only copy of the
 ids this run retired.

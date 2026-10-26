@@ -67,7 +67,9 @@ def main():
         "--no-promote",
         help=(
             "Build the staging collection but do not swap it in. Leaves the live tools "
-            "collection untouched; promote later, or inspect the staging collection first."
+            "collection untouched; promote later (src.adapters.cli.integration.promote), "
+            "or inspect the staging collection first. `rsetl run` always passes this: "
+            "its own stages normalize and index staging, then promote it."
         ),
         action="store_true",
         dest="no_promote",
