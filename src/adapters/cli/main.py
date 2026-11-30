@@ -7,6 +7,7 @@ from pathlib import Path
 
 from adapters.cli import enrich_publications
 from adapters.cli import enrich_tool
+from adapters.cli import search_index
 from adapters.cli import synthetic_queries
 from adapters.cli import check_environment
 from adapters.cli import web_availability
@@ -248,6 +249,13 @@ def main(argv: list[str] | None = None) -> int:
         add_help=False,
     )
 
+    # --- search-index -----------------------------------------------------------
+    subparsers.add_parser(
+        "search-index",
+        help="Build the tool_search vector index (Qdrant) from tools and synthetic queries",
+        add_help=False,
+    )
+
     # --- rollback ---------------------------------------------------------------
     rollback_p = subparsers.add_parser(
         "rollback",
@@ -324,6 +332,7 @@ def main(argv: list[str] | None = None) -> int:
         "enrich-publications",
         "enrich-tool",
         "synthetic-queries",
+        "search-index",
     }
     args, passthrough = parser.parse_known_args(argv)
     if passthrough and args.command not in PASSTHROUGH_COMMANDS:
@@ -377,6 +386,9 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.command == "synthetic-queries":
             return synthetic_queries.main(passthrough)
+
+        if args.command == "search-index":
+            return search_index.main(passthrough)
 
         if args.command == "rollback":
             from dotenv import load_dotenv

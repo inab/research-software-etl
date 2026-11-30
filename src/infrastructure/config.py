@@ -88,6 +88,7 @@ class Credentials:
     gepeto_api_key: Optional[str] = None
     huggingface_api_key: Optional[str] = None
     observatory_admin_token: Optional[str] = None
+    qdrant_api_key: Optional[str] = None
 
     @classmethod
     def from_env(cls) -> "Credentials":
@@ -97,6 +98,7 @@ class Credentials:
             gepeto_api_key=os.getenv("GEPETO_API_KEY"),
             huggingface_api_key=os.getenv("HUGGINGFACE_API_KEY"),
             observatory_admin_token=os.getenv("OBSERVATORY_ADMIN_TOKEN"),
+            qdrant_api_key=os.getenv("QDRANT_API_KEY"),
         )
 
     def require(self, *names: str) -> "Credentials":
@@ -189,11 +191,11 @@ class PipelineConfig:
     # escalates a conflict to a curator when they disagree, so these should be
     # from different families. Override with GEPETO_MODEL_A / GEPETO_MODEL_B to
     # match the ids Gepeto actually serves (`python agent.py --models`).
-    gepeto_model_a: str = "meta-llama/Llama-3.3-70B-Instruct"
-    gepeto_model_b: str = "mistralai/Mistral-Small-3.2-24B-Instruct"
+    gepeto_model_a: str = "glm5.3-fp8"
+    gepeto_model_b: str = "Qwen3.8-27B"
     # Model for the online (`synthetic-queries generate`) path. The batch path runs
     # on MareNostrum 5 instead (see hpc/mn5/), where the model is a job argument.
-    gepeto_query_model: str = "nemotron-3-super:120b"
+    gepeto_query_model: str = "glm5.3-fp8"
 
     # --- Synthetic queries: MN5 batch hand-off files ---
     # `export` writes the prompts for tools that need queries; the MN5 job writes
@@ -207,6 +209,15 @@ class PipelineConfig:
     # GitHub READMEs for prompt version 2, one row per repository. Accumulates
     # across runs: a cached README is not refetched, which keeps input_hash stable.
     readme_cache_path: Path = Path("data/semantic_search/readmes.jsonl")
+
+    # --- Semantic search: vector index (Qdrant) ---
+    qdrant_url: str = "http://localhost:6333"
+    tool_search_collection: str = "tool_search"
+    # Experimental: one BM25-only point per tool over its name and labels.
+    tool_search_names_collection: str = "tool_search_exp_names"
+    # Dense model for both description and synthetic-query points; the same one
+    # the similarity stage uses. Changing it needs `search-index --recreate`.
+    search_embedding_model: str = "Alibaba-NLP/gte-modernbert-base"
 
     # --- Publication enrichment caches ---
     resolved_dois_path: Path = Path("data/cache/resolved_dois.jsonl")
@@ -263,6 +274,14 @@ class PipelineConfig:
             semantic_search_collection=os.getenv(
                 "SEMANTIC_SEARCH_COLL", "semantic_search"
             ),
+            qdrant_url=os.getenv("QDRANT_URL", "http://localhost:6333"),
+            tool_search_collection=os.getenv("QDRANT_TOOL_SEARCH_COLL", "tool_search"),
+            tool_search_names_collection=os.getenv(
+                "QDRANT_TOOL_SEARCH_NAMES_COLL", "tool_search_exp_names"
+            ),
+            search_embedding_model=os.getenv(
+                "SEARCH_EMBEDDING_MODEL", "Alibaba-NLP/gte-modernbert-base"
+            ),
             observatory_api_url=os.getenv(
                 "OBSERVATORY_API_URL", "https://observatory.openebench.bsc.es/api"
             ),
@@ -278,13 +297,9 @@ class PipelineConfig:
                 "HUMAN_ANNOTATIONS_LOG",
                 "human_annotations/human_conflicts_log.jsonl",
             ),
-            gepeto_model_a=os.getenv(
-                "GEPETO_MODEL_A", "meta-llama/Llama-3.3-70B-Instruct"
-            ),
-            gepeto_model_b=os.getenv(
-                "GEPETO_MODEL_B", "mistralai/Mistral-Small-3.2-24B-Instruct"
-            ),
-            gepeto_query_model=os.getenv("GEPETO_QUERY_MODEL", "nemotron-3-super:120b"),
+            gepeto_model_a=os.getenv("GEPETO_MODEL_A", "glm5.3-fp8"),
+            gepeto_model_b=os.getenv("GEPETO_MODEL_B", "Qwen3.8-27B"),
+            gepeto_query_model=os.getenv("GEPETO_QUERY_MODEL", "glm5.3-fp8"),
             full_pipeline_cron=os.getenv("FULL_PIPELINE_CRON", "0 1 * * mon,thu"),
             publication_enrichment_cron=os.getenv(
                 "PUBLICATION_ENRICHMENT_CRON", "0 3 * * sun"

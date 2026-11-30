@@ -1,7 +1,7 @@
 # The semantic-search collection: synthetic search queries per tool, keyed by tool_id.
 
 import logging
-from typing import Any, Dict, Iterable
+from typing import Any, Dict, Iterable, Iterator
 
 from infrastructure.db.database_adapter import DatabaseAdapter
 
@@ -37,6 +37,22 @@ class SemanticSearchRepository:
             batch_size=5000,
         )
         return {doc["tool_id"]: doc for doc in cursor if "tool_id" in doc}
+
+    def iter_generated(self) -> Iterator[Dict[str, Any]]:
+        """Stream the documents that hold queries (status ``generated``)."""
+        return self.db_adapter.find(
+            self.collection_name,
+            {"status": "generated"},
+            projection={
+                "_id": 0,
+                "tool_id": 1,
+                "status": 1,
+                "queries": 1,
+                "prompt_version": 1,
+                "model": 1,
+            },
+            batch_size=5000,
+        )
 
     def delete_except(self, tool_ids: Iterable[str]) -> int:
         """Delete the documents of every tool not in ``tool_ids``; return the count."""

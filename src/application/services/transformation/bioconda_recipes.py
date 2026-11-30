@@ -86,17 +86,23 @@ class biocondaRecipesStandardizer(MetadataStandardizer):
         - tool: dictionary with the tool data
         """
         source_code = []
-        try:
-            source_url = tool["source"].get("url")
+        source = tool.get("source")
 
-            # if source_url is a list of strings, we take all as source_url
-            if isinstance(source_url, list):
-                source_code = source_url
-            elif isinstance(source_url, str):
-                source_code = [source_url]
+        # `source` is a mapping for single-source recipes and a list of mappings
+        # for multi-source ones; each `url` is a string or a list of mirrors.
+        if isinstance(source, dict):
+            sources = [source]
+        elif isinstance(source, list):
+            sources = [item for item in source if isinstance(item, dict)]
+        else:
+            sources = []
 
-        except:
-            pass
+        for item in sources:
+            source_url = item.get("url")
+            urls = source_url if isinstance(source_url, list) else [source_url]
+            for url in urls:
+                if isinstance(url, str) and url and url not in source_code:
+                    source_code.append(url)
 
         return source_code
 
@@ -143,7 +149,7 @@ class biocondaRecipesStandardizer(MetadataStandardizer):
                 # make sure value is a url
                 if biocondaRecipesStandardizer.is_valid_url(tool["about"]["doc_url"]):
                     documentation.append(
-                        {"type": "general", "url": tool["about"]["home"]}
+                        {"type": "general", "url": tool["about"]["doc_url"]}
                     )
 
         return documentation

@@ -16,6 +16,9 @@ from application.services.publications.opeb_metrics_extractor_standardizer impor
 from application.services.publications.bioconda_recipes_extractor_standardizer import (
     BiocondaRecipesPublicationStandardizer,
 )
+from application.services.publications.github_extractor_standardizer import (
+    GithubPublicationStandardizer,
+)
 
 
 class StandardizerFactory:
@@ -27,6 +30,7 @@ class StandardizerFactory:
         "toolshed": ToolshedPublicationStandardizer,
         "opeb_metrics": OPEBMetricsPublicationStandardizer,
         "bioconda_recipes": BiocondaRecipesPublicationStandardizer,
+        "github": GithubPublicationStandardizer,
     }
 
     @classmethod

@@ -301,6 +301,7 @@ def run_full(
     disambiguation_out_file = run_dir / f"disambiguation.{run_id}.jsonl"
     # Diagnostics belong to the run that produced them, not to the checkout.
     proxy_results_file = run_dir / f"results_proxy.{run_id}.jsonl"
+    disambiguation_log_file = run_dir / f"disambiguation.{run_id}.log"
 
     manifest_path = run_dir / "manifest.json"
     previous_manifest = _load_manifest(manifest_path)
@@ -492,6 +493,8 @@ def run_full(
             str(pair_wise_decisions_file),
             "--proxy-results-file",
             str(proxy_results_file),
+            "--log-file",
+            str(disambiguation_log_file),
             "--run-id",
             run_id,
         ]
@@ -718,6 +721,7 @@ def run_full(
             "conflicts_jsonl": str(conflicts_jsonl),
             "simplified_blocks_jsonl": str(simplified_blocks_jsonl),
             "disambiguation_out_file": str(disambiguation_out_file),
+            "disambiguation_log_file": str(disambiguation_log_file),
         },
         "latest_options": {
             "remove_opeb_metrics": remove_opeb_metrics,

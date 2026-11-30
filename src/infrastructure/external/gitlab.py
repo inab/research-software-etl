@@ -33,7 +33,7 @@ class GitLabClient:
             return {}
 
         api_url = f"{self.API_BASE}/projects/{encoded_project}"
-        response = requests.get(api_url, headers=self._headers())
+        response = requests.get(api_url, headers=self._headers(), timeout=30)
 
         if response.status_code != 200:
             return {}
@@ -53,7 +53,10 @@ class GitLabClient:
                 f"/repository/files/{file_name}/raw"
             )
             response = requests.get(
-                api_url, headers=self._headers(), params={"ref": default_branch}
+                api_url,
+                headers=self._headers(),
+                params={"ref": default_branch},
+                timeout=30,
             )
 
             if response.status_code == 200:

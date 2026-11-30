@@ -114,6 +114,35 @@ def load_embedder(model_name: str, hf_token: str | None = None, batch_size: int 
     return embed_one
 
 
+def load_batch_embedder(
+    model_name: str, hf_token: str | None = None, batch_size: int = 64
+):
+    """
+    Load the model once and return a ``texts -> (N, dim) float32`` callable with a
+    ``dimension`` attribute -- the ``Embedder`` the search-index use case takes.
+    """
+    model = _load_model(model_name, token=hf_token)
+    # Renamed get_embedding_dimension in newer sentence-transformers.
+    get_dimension = (
+        getattr(model, "get_embedding_dimension", None)
+        or model.get_sentence_embedding_dimension
+    )
+
+    class _Embedder:
+        dimension = get_dimension()
+
+        def __call__(self, texts: list[str]) -> np.ndarray:
+            return model.encode(
+                list(texts),
+                batch_size=batch_size,
+                normalize_embeddings=True,
+                show_progress_bar=False,
+                convert_to_numpy=True,
+            ).astype(np.float32)
+
+    return _Embedder()
+
+
 def _top_k_neighbours(
     embeddings: np.ndarray,
     ids: list[str],

@@ -1,6 +1,48 @@
 from typing import List, Optional
 from pydantic import BaseModel, Field, field_validator
 import re
+import unicodedata
+
+
+# ------------------ TITLE CLEANING ------------------
+
+# LaTeX accent commands and the Unicode combining mark each one stands for.
+_LATEX_ACCENTS = {
+    "`": "̀",  # grave      {\`e} -> è
+    "'": "́",  # acute      {\'e} -> é
+    "^": "̂",  # circumflex {\^o} -> ô
+    "~": "̃",  # tilde      {\~n} -> ñ
+    '"': "̈",  # umlaut     {\"u} -> ü
+    "c": "̧",  # cedilla    {\c c} -> ç
+}
+_LATEX_ACCENT = re.compile(r"\{?\\([`'^~\"]|c\s)\s*\{?([A-Za-z])\}?\}?")
+
+
+def clean_title(title: Optional[str]) -> Optional[str]:
+    """
+    Remove BibTeX markup from a publication title.
+
+    Titles parsed from BibTeX (ToolShed citations, Bioconductor CITATION files,
+    README/CITATION.cff via the github-metadata-api) keep the braces BibTeX uses to
+    protect capitalisation (``{P}ython``), stray braces left by the parsers
+    (``DEsubs}:``), LaTeX accents (``esp{\\`e}ces``) and hard line breaks. The same
+    paper then has a different title depending on the source, and publications
+    without a DOI are matched by exact title, so it is stored twice.
+
+    Accents become the accented character, braces are removed and whitespace is
+    collapsed. Anything else is left as it is.
+    """
+    if not isinstance(title, str):
+        return title
+
+    def accent(match):
+        command, letter = match.group(1).strip(), match.group(2)
+        return unicodedata.normalize("NFC", letter + _LATEX_ACCENTS[command])
+
+    cleaned = _LATEX_ACCENT.sub(accent, title)
+    cleaned = cleaned.replace("{", "").replace("}", "")
+    cleaned = " ".join(cleaned.split())
+    return cleaned
 
 
 # ------------------ CITATIONS MODEL ------------------
@@ -49,6 +91,12 @@ class Publication(BaseModel):
     citations: Optional[List[CitationSource]] = Field(
         None, description="Citation data from various sources"
     )
+
+    @field_validator("title", mode="before")
+    @classmethod
+    def clean_title_markup(cls, value) -> Optional[str]:
+        """Remove BibTeX braces, LaTeX accents and line breaks (see `clean_title`)."""
+        return clean_title(value)
 
     @field_validator("doi", mode="before")
     @classmethod

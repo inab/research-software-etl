@@ -43,3 +43,19 @@ def setup_logging(level: int = logging.DEBUG):
     logger.addHandler(console_handler)
 
     return logger
+
+
+def setup_stage_logging(level: int = logging.INFO, log_file: str | None = None):
+    """Configure the root logger for a stage subprocess: stdout, plus ``log_file``
+    when given.
+
+    Root, not ``rs-etl-pipeline``: services log under their module names
+    (``logging.getLogger(__name__)``), which a named logger's handlers never see.
+    The file is appended to, so a resumed run keeps the earlier attempt's lines.
+    """
+    handlers: list[logging.Handler] = [logging.StreamHandler(sys.stdout)]
+    if log_file:
+        handlers.append(logging.FileHandler(log_file, encoding="utf-8"))
+    logging.basicConfig(level=level, format=LOG_FORMAT, handlers=handlers, force=True)
+    logging.getLogger("bibtexparser").setLevel(logging.WARNING)
+    logging.getLogger("httpx").setLevel(logging.WARNING)

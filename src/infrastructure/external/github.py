@@ -45,7 +45,7 @@ class GitHubClient:
             "prepare": False,
         }
         try:
-            response = requests.post(self.METADATA_URL, json=data)
+            response = requests.post(self.METADATA_URL, json=data, timeout=60)
             response.raise_for_status()
             return response.json().get("data")
         except Exception:
@@ -61,7 +61,7 @@ class GitHubClient:
             "userToken": self.token,
         }
         try:
-            response = requests.post(self.CONTENT_URL, json=data)
+            response = requests.post(self.CONTENT_URL, json=data, timeout=60)
             response.raise_for_status()
             return response.json().get("content")
         except Exception:

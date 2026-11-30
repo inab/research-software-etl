@@ -155,7 +155,7 @@ def test_resolve_reuses_existing_and_inserts_new_pub_once(monkeypatch):
 
 def test_resolve_returns_empty_for_source_without_publications(monkeypatch):
     repos = fake_repos(FakeDatabaseAdapter(), publications=True)
-    result = resolve_publications_for_page([{"_id": "x"}], "github", CONFIG, repos)
+    result = resolve_publications_for_page([{"_id": "x"}], "sourceforge", CONFIG, repos)
     assert result == [[]]
 
 

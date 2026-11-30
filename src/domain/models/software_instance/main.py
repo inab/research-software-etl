@@ -405,6 +405,30 @@ class instance(BaseModel, validate_assignment=True):
                 value[i] = "macOS"
         return value
 
+    @field_validator("input", "output", mode="before")
+    @classmethod
+    def drop_unmatched_free_text_formats(cls, value) -> list:
+        """
+        Drop free-text formats that do not match an EDAM format, item by item.
+
+        ``data_format`` turns a free-text format (``{"term": "fasta", "uri": None}``)
+        into an EDAM one when the term matches an EDAM label exactly, and into
+        ``None`` when it does not. A ``None`` inside the list fails validation, and
+        ``validate_and_filter`` then drops the *whole* field -- so a single Galaxy
+        datatype with no EDAM equivalent (``rdata``, ``zip``) used to cost the record
+        all of its formats. Filtering here keeps the ones that do match.
+        """
+        if not isinstance(value, list):
+            return value
+
+        kept = []
+        for item in value:
+            if isinstance(item, dict):
+                item = data_format.reformat_free_text_items(item)
+            if item is not None:
+                kept.append(item)
+        return kept
+
     @field_validator("source_code", mode="after")
     @classmethod
     def remove_duplicates(cls, value) -> List[str]:

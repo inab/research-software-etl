@@ -16,12 +16,15 @@ class GepetoClient:
     """
 
     BASE_URL = "https://gepeto.bsc.es/api"
+    # Seconds per HTTP attempt. Unbounded, one stalled request blocked a whole
+    # disambiguation run for 17 hours; a timeout is retried, then raised.
+    DEFAULT_TIMEOUT = 300.0
 
     def __init__(
-        self, api_key: str | None = None, timeout: float | None = None
+        self, api_key: str | None = None, timeout: float | None = DEFAULT_TIMEOUT
     ) -> None:
         self.api_key = api_key
-        # Seconds per HTTP attempt; None waits forever (requests' default).
+        # None waits forever (requests' default) -- only pass it deliberately.
         self.timeout = timeout
 
     def query(
@@ -51,7 +54,7 @@ class GepetoClient:
         }
 
         url = f"{self.BASE_URL}/chat/completions"
-        logging.info(f"Sending request to Gepeto API: {url}")
+        logging.info(f"Sending request to Gepeto API: {url} (model {model})")
 
         started = time.perf_counter()
         for attempt in Retrying(

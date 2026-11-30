@@ -11,6 +11,7 @@ working tree" note).
 
 import copy
 import logging
+import time
 from dataclasses import dataclass
 
 from application.services.integration.disambiguation.pairing import build_pairs
@@ -65,16 +66,36 @@ class PairScoringService:
         Enriches the pair (link/repo content), builds the prompt, asks the proxy,
         and appends the raw verdict to the run's proxy-diagnostics file.
         """
+        started = time.perf_counter()
+        logger.info("Scoring a pair of %s: enriching links", conflict_name)
         full_conflict = filter_relevant_fields(conflict_pair, self.repos.publications)
         full_conflict = await build_full_conflict(full_conflict, self.clients)
+        enriched = time.perf_counter()
 
         messages = build_prompt(
             full_conflict["disconnected"],
             full_conflict["remaining"],
             self.repos.publications,
         )
+        logger.info(
+            "Scoring a pair of %s: links enriched in %.1fs, asking %s and %s",
+            conflict_name,
+            enriched - started,
+            self.model_a,
+            self.model_b,
+        )
         result = decision_agreement_proxy(
             messages, self.clients, self.model_a, self.model_b
+        )
+        logger.info(
+            "Scored a pair of %s: %s in %.1fs (%s %ss, %s %ss)",
+            conflict_name,
+            result.get("verdict"),
+            time.perf_counter() - started,
+            self.model_a,
+            result.get("model_a", {}).get("meta", {}).get("total_s"),
+            self.model_b,
+            result.get("model_b", {}).get("meta", {}).get("total_s"),
         )
 
         add_jsonl_record(str(self.proxy_results_path), {conflict_name: result})

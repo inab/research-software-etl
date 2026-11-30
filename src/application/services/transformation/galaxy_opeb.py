@@ -70,7 +70,7 @@ class galaxyOPEBStandardizer(MetadataStandardizer):
             "label": label,
             "source": source,
             "description": description,
-            "operating_systems": operating_systems,
+            "operating_system": operating_systems,
             "webpage": webpage,
         }
 

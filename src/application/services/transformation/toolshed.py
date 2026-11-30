@@ -39,19 +39,63 @@ class toolshedStandardizer(MetadataStandardizer):
     @classmethod
     def data_formats(cls, tool: Dict[str, Any], field: str):
         """
-        Returns the data formats of the tool (for input or output fileds).
+        Returns the data formats of the tool (for input or output fields).
         - tool: tool dictionary
         - field: 'inputs' or 'outputs'
+
+        The toolshed-config importer stores the Galaxy datatypes of the wrapper's
+        ``<param type="data" format="...">`` / ``<data format="...">`` under
+        ``input`` / ``output``; a single value can list several datatypes separated
+        by commas (``"fasta,fastq"``). The older ``dataFormats.{inputs,outputs}``
+        layout is still read in case a record carries it. Each datatype becomes a
+        free-text format; the ``data_format`` model keeps only those that match an
+        EDAM format label.
         """
+        raw_formats = []
+        flat_field = {"inputs": "input", "outputs": "output"}[field]
+        if tool.get(flat_field):
+            raw_formats.extend(tool[flat_field])
+        if tool.get("dataFormats") and tool["dataFormats"].get(field):
+            raw_formats.extend(tool["dataFormats"][field])
+
         formats = []
-        if tool.get("dataFormats"):
-            if tool["dataFormats"].get(field):
-                for format in tool["dataFormats"][field]:
-                    formats.append({"term": format, "uri": None})
+        seen = set()
+        for value in raw_formats:
+            if not isinstance(value, str):
+                continue
+            for term in value.split(","):
+                term = term.strip()
+                if term and term not in seen:
+                    seen.add(term)
+                    formats.append({"term": term, "uri": None})
 
-                return formats
+        return formats
 
-        return []
+    @staticmethod
+    def dependencies(tool: Dict[str, Any]):
+        """
+        Returns the package requirements of the wrapper as dependency strings.
+
+        ``requirements`` comes from the wrapper's ``<requirement type="package"
+        version="...">name</requirement>`` elements. Container requirements are not
+        dependencies of the software and are skipped. A version, when present, is
+        appended as in conda (``"pandas 0.23.4"``).
+        """
+        dependencies = []
+        for requirement in tool.get("requirements") or []:
+            if not isinstance(requirement, dict):
+                continue
+            if requirement.get("type") not in (None, "package"):
+                continue
+            name = (requirement.get("name") or "").strip()
+            if not name:
+                continue
+            version = (requirement.get("version") or "").strip()
+            dependency = f"{name} {version}" if version else name
+            if dependency not in dependencies:
+                dependencies.append(dependency)
+
+        return dependencies
 
     @classmethod
     def documentation(cls, tool: Dict[str, Any]):
@@ -142,6 +186,7 @@ class toolshedStandardizer(MetadataStandardizer):
             operating_system = ["Linux", "macOS"]
             source = ["toolshed"]
             repository = cls.repository(tool)
+            dependencies = cls.dependencies(tool)
 
             new_instance_dict = {
                 "name": name,
@@ -156,6 +201,7 @@ class toolshedStandardizer(MetadataStandardizer):
                 "input": input,
                 "output": output,
                 "repository": repository,
+                "dependencies": dependencies,
             }
 
             # We keep only the fields that pass the validation

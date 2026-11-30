@@ -189,13 +189,20 @@ class bioconductorStandardizer(MetadataStandardizer):
                     maintainer["email"]
                 )
 
+            # The DESCRIPTION `Maintainer` is, by definition, the package maintainer.
+            maintainer.setdefault("maintainer", True)
             all_results.append(maintainer)
             [maintainers.add(item.get("name")) for item in all_results]
 
-        # go through maintainers and see if the maintainer is among authors
-        # logger.info('----- Authors@R -----')
-        if tool.get("Authors@R (parsed)"):
-            for author in tool.get("Authors@R (parsed)", []):
+        # go through maintainers and see if the maintainer is among authors.
+        # Authors@R is the structured field; packages without it (about 40%)
+        # only have the free-text `Author` field, which the importer parses
+        # into {name, email} dicts. Entries it could not parse carry no name.
+        authors_field = tool.get("Authors@R (parsed)") or tool.get("Author") or []
+        if authors_field:
+            for author in authors_field:
+                if not isinstance(author, dict) or not author.get("name"):
+                    continue
                 if author["name"] in maintainers:
                     continue
                 else:
@@ -210,6 +217,43 @@ class bioconductorStandardizer(MetadataStandardizer):
                     all_results.append(author)
 
         return all_results
+
+    # biocViews terms that classify the kind of package rather than what it is
+    # about: every software package carries `Software`, so it adds nothing.
+    _BIOCVIEWS_SKIP = {"Software"}
+
+    @staticmethod
+    def topics(tool: Dict[str, Any]) -> List[Dict[str, str]]:
+        """
+        Returns the package's biocViews as topics.
+
+        biocViews is Bioconductor's own controlled vocabulary
+        (https://bioconductor.org/packages/release/BiocViews.html), not EDAM, so
+        each term keeps ``vocabulary: "biocViews"`` and points at its anchor on
+        that page. A URI is required: a topic with a term but no URI is looked up
+        in EDAM, and a term with no EDAM match would fail validation.
+        """
+        topics = []
+        seen = set()
+        for term in tool.get("biocViews") or []:
+            if not isinstance(term, str):
+                continue
+            term = term.strip()
+            if (
+                not term
+                or term in seen
+                or term in bioconductorStandardizer._BIOCVIEWS_SKIP
+            ):
+                continue
+            seen.add(term)
+            topics.append(
+                {
+                    "vocabulary": "biocViews",
+                    "term": term,
+                    "uri": f"https://bioconductor.org/packages/release/BiocViews.html#___{term}",
+                }
+            )
+        return topics
 
     @staticmethod
     def find_github_repo(string):
@@ -279,6 +323,7 @@ class bioconductorStandardizer(MetadataStandardizer):
         dependencies = cls.dependencies(tool)
         authors = cls.authors(tool)
         repository = cls.repositories(tool, source_url)
+        topics = cls.topics(tool)
 
         new_instance_dict = {
             "name": name,
@@ -293,6 +338,7 @@ class bioconductorStandardizer(MetadataStandardizer):
             "webpage": webpage,
             "dependencies": dependencies,
             "authors": authors,
+            "topics": topics,
         }
 
         # We keep only the fields that pass the validation

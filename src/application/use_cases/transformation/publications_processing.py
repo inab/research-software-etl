@@ -33,6 +33,7 @@ SOURCES_W_PUBLICATION = [
     "toolshed",
     "opeb_metrics",
     "bioconda_recipes",
+    "github",
 ]
 
 # The identifying fields, in the precedence `publication_in_collection` uses to

@@ -1,3 +1,4 @@
+import copy
 import hashlib
 import json
 import time
@@ -200,23 +201,75 @@ def is_repository(url):
     return None
 
 
-def validate_and_filter(instance_cls, **data):
-    """Validates data dictionary, keeping only valid fields."""
-    try:
-        # Validate the entire input data
-        validated_instance = instance_cls(**data)
-        return validated_instance  # Return the fully valid instance
-    except ValidationError as e:
-        # If validation fails, filter out invalid fields
-        logger.warning(
-            f"Could not validate the entire entry. Some fields will be excluded: {e}"
-        )
-        for error in e.errors():
-            logger.warning(
-                f"Could not validate a filed. It will be excluded from the entry: {error}"
-            )
-            invalid_field = error["loc"][0]  # Get the invalid field name
-            data.pop(invalid_field, None)  # Remove the invalid field
+_DROP = object()  # marks a value to remove; see `_prune`
 
-        # Create a new instance with only valid fields
+
+def _prune(data: dict, loc: tuple) -> bool:
+    """
+    Mark for removal the deepest value of ``data`` on the error path ``loc``.
+
+    ``loc`` can go further than ``data`` does: pydantic adds the names of union
+    members (``('topics', 0, 'vocabularyItem', 'uri')``) and points at missing keys.
+    The path is followed while it exists, and the last value reached is dropped: the
+    key itself when it exists (a bad ``email`` inside an author), otherwise the item
+    holding it (a topic matching no union member, an author missing a required
+    ``name``). Returns False when only the record itself could be dropped.
+    """
+    parent, key, node = None, None, data
+    for step in loc:
+        if isinstance(node, dict) and step in node:
+            parent, key, node = node, step, node[step]
+        elif isinstance(node, list) and isinstance(step, int) and 0 <= step < len(node):
+            parent, key, node = node, step, node[step]
+        else:
+            break
+    if parent is None or node is _DROP:
+        return parent is not None
+    parent[key] = _DROP
+    return True
+
+
+def _purge(value):
+    """Remove the values `_prune` marked, from dicts and lists at any depth."""
+    if isinstance(value, dict):
+        return {k: _purge(v) for k, v in value.items() if v is not _DROP}
+    if isinstance(value, list):
+        return [_purge(v) for v in value if v is not _DROP]
+    return value
+
+
+def validate_and_filter(instance_cls, **data):
+    """
+    Validate ``data`` against ``instance_cls``, dropping only what fails.
+
+    An invalid element is removed on its own: one bad URL in a list of webpages
+    drops that URL, an invalid ``email`` drops the email but keeps the author, and
+    a topic that matches no vocabulary drops that topic. A field is dropped whole
+    only when the field itself is invalid (e.g. a string where a list is expected).
+    Raises ``ValidationError`` if the record cannot be made valid (e.g. a missing
+    required field).
+    """
+    data = copy.deepcopy(data)
+    try:
         return instance_cls(**data)
+    except ValidationError as e:
+        error = e
+
+    # Removing an item can expose another error (e.g. an emptied required list),
+    # so repeat while each round removes something.
+    for _ in range(10):
+        logger.warning(
+            f"Could not validate the entire entry. Invalid values will be excluded: {error}"
+        )
+        pruned = False
+        for detail in error.errors():
+            logger.warning(f"Excluding an invalid value from the entry: {detail}")
+            pruned = _prune(data, tuple(detail["loc"])) or pruned
+        if not pruned:
+            raise error
+        data = _purge(data)
+        try:
+            return instance_cls(**data)
+        except ValidationError as e:
+            error = e
+    raise error

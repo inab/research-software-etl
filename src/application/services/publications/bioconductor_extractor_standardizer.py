@@ -34,7 +34,9 @@ class BioconductorPublicationStandardizer(PublicationStandardizer):
                 "pmid": raw_data.get("pmid"),
                 "pmcid": raw_data.get("pmcid"),
                 "title": raw_data.get("title"),
-                "year": raw_data.get("published_year"),
+                # The importer parses inst/CITATION into `year`; `published_year`
+                # is kept as a fallback for records written by older importers.
+                "year": raw_data.get("year") or raw_data.get("published_year"),
                 "journal": raw_data.get("journal"),
             }
 

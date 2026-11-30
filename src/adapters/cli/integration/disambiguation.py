@@ -5,6 +5,7 @@ The command-line interface for the disambiguation step of the integration
 import argparse
 import logging
 import asyncio
+import os
 
 from dotenv import load_dotenv
 
@@ -84,12 +85,32 @@ async def main():
     )
 
     parser.add_argument(
+        "--log-file",
+        help=(
+            "Also write the log to this file (appended). The full pipeline points it at the run directory."
+        ),
+        type=str,
+        dest="log_file",
+    )
+
+    parser.add_argument(
+        "--loglevel",
+        "-l",
+        default=os.getenv("LOG_LEVEL", "INFO"),
+        help="Logging level (default: LOG_LEVEL env var, else INFO).",
+    )
+
+    parser.add_argument(
         "--dry-run",
         action="store_true",
         help="Run disambiguation without creating conflict files or GitHub issues. Prints how many issues would be created and the pair IDs involved.",
     )
 
     args = parser.parse_args()
+
+    from infrastructure.logging_config import resolve_level, setup_stage_logging
+
+    setup_stage_logging(resolve_level(args.loglevel), args.log_file)
 
     # Load the environment variables ------------------------------------------
     logger.debug(f"Env file: {args.env_file}")

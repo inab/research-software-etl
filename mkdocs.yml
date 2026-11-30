@@ -43,6 +43,8 @@ nav:
   - Overview: index.md
   - Installation & Configuration: installation.md
   - Main Pipeline Stages: pipeline.md
+  - Metadata Mapping: metadata-mapping.md
+  - Metadata Export Mapping: metadata-export-mapping.md
   - CLI Reference: cli.md
   - Deployment: deployment.md
   - Development Guide: development.md

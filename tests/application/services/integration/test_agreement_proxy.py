@@ -119,3 +119,33 @@ def test_decision_agreement_proxy_with_variants(
     for model in ["model_a", "model_b"]:
         assert "explanation" in result[model]
         assert "features" in result[model]
+
+
+def test_decision_agreement_proxy_raises_when_neither_model_answers():
+    """Both models failing (e.g. Gepeto 400 "Model not found") must raise a
+    clear error, not return None for the caller to crash on."""
+
+    class FailingGepetoClient:
+        def query(self, messages, model):
+            return "", {"error": '{"detail":"Model not found"}'}
+
+    clients = build_fake_clients(gepeto=FailingGepetoClient())
+
+    with pytest.raises(RuntimeError, match="Model not found"):
+        decision_agreement_proxy(messages, clients, MODEL_A, MODEL_B)
+
+
+def test_decision_agreement_proxy_keeps_each_calls_metadata():
+    """Each model's payload carries its call's timing, so the run's proxy
+    diagnostics show which model is slow."""
+
+    class TimedGepetoClient:
+        def query(self, messages, model):
+            return test_cases[0][0], {"model": model, "total_s": 1.5}
+
+    clients = build_fake_clients(gepeto=TimedGepetoClient())
+
+    result = decision_agreement_proxy(messages, clients, MODEL_A, MODEL_B)
+
+    assert result["model_a"]["meta"] == {"model": MODEL_A, "total_s": 1.5}
+    assert result["model_b"]["meta"] == {"model": MODEL_B, "total_s": 1.5}

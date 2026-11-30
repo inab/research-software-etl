@@ -89,7 +89,6 @@ class githubStandardizer(MetadataStandardizer):
             "operating_system": data["os"],
             "documentation": data["documentation"],
             "authors": cls.authors(data),
-            "publications": data["publication"],
             "topics": data["topics"],
             "license": data["license"],
             "dependencies": data.get("dependencies", []),

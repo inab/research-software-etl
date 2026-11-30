@@ -1,5 +1,10 @@
+import logging
+import time
+
 from application.services.integration.disambiguation.prompts import get_tokenizer
 from application.services.integration.disambiguation.enrich_links import enrich_link
+
+logger = logging.getLogger(__name__)
 
 
 # -------------------------------
@@ -49,7 +54,12 @@ async def build_full_conflict(conflict, clients, max_tokens=8000, model="gpt-4")
                 continue
             seen.add(url)
 
+            # Logged before as well as after, so a request that hangs is the
+            # last line of the log.
+            logger.info("Enriching %s", url)
+            started = time.perf_counter()
             enriched = await enrich_link(url, clients)
+            logger.info("Enriched %s in %.1fs", url, time.perf_counter() - started)
 
             contents[url] = {}
 

@@ -1,4 +1,4 @@
-from typing import Any, Dict, Iterable, Optional, Protocol
+from typing import Any, Dict, Iterable, Iterator, Optional, Protocol
 
 
 class SemanticSearchRepository(Protocol):
@@ -17,6 +17,10 @@ class SemanticSearchRepository(Protocol):
 
     def fingerprints(self) -> Dict[str, Dict[str, Any]]:
         """``{tool_id: {input_hash, prompt_version}}`` for every stored document."""
+        ...
+
+    def iter_generated(self) -> Iterator[Dict[str, Any]]:
+        """Stream the documents that hold queries (status ``generated``)."""
         ...
 
     def delete_except(self, tool_ids: Iterable[str]) -> int:

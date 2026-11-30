@@ -63,7 +63,7 @@ CONTEXT_PROJECTION = {
 VOCABULARY_PROJECTION = {"_id": 1, "data.description": 1, "data.documentation": 1}
 
 # What `readme_repos` reads.
-README_REPO_PROJECTION = {"_id": 1, "data.repository": 1}
+README_REPO_PROJECTION = {"_id": 1, "data.repository": 1, "data.webpage": 1}
 
 _GITHUB_REPO = re.compile(r"github\.com[/:]([^/\s#?]+)/([^/\s#?]+)", re.IGNORECASE)
 
@@ -288,11 +288,27 @@ def clean_readme(text: Optional[str]) -> Optional[str]:
 
 
 def github_repos(tool: dict) -> set[tuple[str, str]]:
-    """The tool's GitHub repositories as (owner, repo), lowercased, without .git."""
+    """
+    The tool's GitHub repositories as (owner, repo), lowercased, without .git.
+
+    From ``data.repository``; when that has none on GitHub, from ``data.webpage``.
+    Many bio.tools entries give their GitHub repository only as the homepage
+    (~8.7k tools). Only as a fallback: a tool with a repository often links a
+    second GitHub repository (docs, organisation) as its webpage, which would
+    make it look like a multi-repository tool.
+    """
+    data = tool.get("data") or {}
+    return _github_repos_in(data.get("repository")) or _github_repos_in(
+        data.get("webpage")
+    )
+
+
+def _github_repos_in(items: Any) -> set[tuple[str, str]]:
+    """(owner, repo) of each GitHub URL in a list of URLs or ``{"url": ...}`` items."""
     found = set()
-    for item in (tool.get("data") or {}).get("repository") or []:
-        url = item.get("url") if isinstance(item, dict) else None
-        match = _GITHUB_REPO.search(url or "")
+    for item in items or []:
+        url = item.get("url") if isinstance(item, dict) else item
+        match = _GITHUB_REPO.search(url if isinstance(url, str) else "")
         if match:
             repo = re.sub(r"\.git$", "", match.group(2), flags=re.IGNORECASE)
             found.add((match.group(1).lower(), repo.lower()))
@@ -303,7 +319,8 @@ def readme_repos(tools: Iterable[dict]) -> dict[str, tuple[str, str]]:
     """
     tool_id -> the GitHub repository whose README describes the tool.
 
-    Only tools with exactly one GitHub repository that no other tool shares: a
+    Only tools with exactly one GitHub repository (``github_repos``) that no other
+    tool shares: a
     hub repository's README describes the hub, not the tool (ucscgenomebrowser/kent
     backs 171 tools). ``tools`` must be the whole collection
     (``README_REPO_PROJECTION``), or sharing goes unnoticed.

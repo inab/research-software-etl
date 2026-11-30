@@ -65,7 +65,5 @@ def from_config(
         web_availability=WebAvailabilityRepository(
             db, config.web_availability_collection
         ),
-        semantic_search=SemanticSearchRepository(
-            db, config.semantic_search_collection
-        ),
+        semantic_search=SemanticSearchRepository(db, config.semantic_search_collection),
     )

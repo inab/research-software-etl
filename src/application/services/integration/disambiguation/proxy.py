@@ -31,6 +31,12 @@ def decision_agreement_proxy(
     except Exception:
         result_b = {}
 
+    # Keep each call's usage and timing (latency, attempts) with its opinion, so
+    # the run's proxy diagnostics show which model is slow. Inside the model
+    # payload, not beside it: readers treat every other top-level key as a model.
+    result_a["meta"] = meta_a
+    result_b["meta"] = meta_b
+
     # agreement
     result_a_verdict = result_a.get("verdict", None)
     result_b_verdict = result_b.get("verdict", None)
@@ -42,7 +48,15 @@ def decision_agreement_proxy(
                 "model_a": result_a,
                 "model_b": result_b,
             }
-        # If models agree and are None, human annotation is needed
+        # Neither model gave a verdict -- almost always the service, not the
+        # pair (e.g. a model id Gepeto no longer serves). Raise rather than
+        # escalate, so an outage doesn't open an issue per conflict; the caller
+        # counts it as an error and the pair is retried next run.
+        raise RuntimeError(
+            "No verdict from either model: "
+            f"{model_a}: {meta_a.get('error', 'unparseable')!r}; "
+            f"{model_b}: {meta_b.get('error', 'unparseable')!r}"
+        )
 
     else:
         return {
