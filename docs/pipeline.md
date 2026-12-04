@@ -322,6 +322,26 @@ Example:
 rsetl run-webavailability
 ```
 
+### Semantic search
+
+Semantic search needs two steps, run after the main pipeline. Neither is part of `rsetl run`.
+
+| Step | CLI | Output |
+|------|------|------|
+| Synthetic queries | `rsetl synthetic-queries` | LLM-written example searches for each tool, in the MongoDB collection `semantic_search` |
+| Vector index | `rsetl search-index` | Qdrant collection `tool_search`, for hybrid search (dense embeddings + BM25) |
+
+Queries are generated through Gepeto from each tool's metadata and GitHub README.
+
+Both steps are incremental: only new or changed tools are processed.
+
+```bash
+rsetl synthetic-queries generate
+rsetl search-index
+```
+
+See [search-eval](https://github.com/EvaMart/search-eval) for an explanation and evaluation of the semantic search.
+
 ---
 
 ## Notes for maintainers

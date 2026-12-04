@@ -13,6 +13,7 @@ Some stages call external services (APIs and model providers); make sure credent
 
 - Python ≥ 3.9 (developed and tested on 3.10; the deployment image uses 3.12)
 - MongoDB instance
+- [Qdrant](https://qdrant.tech/) instance (only for [semantic search](pipeline.md#semantic-search))
 - Tokens to access to the following services (depending on [stages](pipeline.md) you run):
     - **Observatory admin token** (`OBSERVATORY_ADMIN_TOKEN`): required for a full `rsetl run` — the reindex stage uses it, and it is checked *before* merge  
     - **Gepeto** (`GEPETO_API_KEY`, BSC LLM provider at `https://gepeto.bsc.es/api`): for LLM-based disambiguation  
@@ -82,7 +83,9 @@ GITLAB_TOKEN=...              # disambiguation
 GEPETO_API_KEY=...            # disambiguation (LLM)
 GEPETO_MODEL_A=...            # disambiguation: first opinion model id
 GEPETO_MODEL_B=...            # disambiguation: second opinion model id (different family)
-HUGGINGFACE_API_KEY=...       # similarity (embedding model download)
+HUGGINGFACE_API_KEY=...       # similarity and search-index (embedding model download)
+QDRANT_URL=...                # search-index (vector database)
+QDRANT_API_KEY=...            # search-index
 ```
 
 See [`.env.example`](https://github.com/inab/research-software-etl/blob/main/.env.example) for collection-name overrides, cross-run state file paths, web-availability tuning, and service URLs.

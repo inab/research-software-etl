@@ -11,7 +11,7 @@ The pipeline consolidates and harmonizes metadata from multiple registries and r
     **Dependencies:** `pydantic`, `tenacity`, `pymongo`, ... (see [more](https://github.com/inab/research-software-etl/blob/main/requirements.txt))  
     **Database:** MongoDB  
     **Main stages:**  Transformation → Integration & disambiguation → Merge → Evaluation (incremental by default)  
-    **Enrichment sub-pipelines:**  SPDX · Publications · Service availability · Similarity  
+    **Enrichment sub-pipelines:**  SPDX · Publications · Service availability · Similarity · Semantic search  
     **Maintained by:** [Spanish National Bioinformatics Institute](https://github.com/inab)
 
 ## Quickstart 

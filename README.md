@@ -15,17 +15,20 @@ It consolidates software records, resolves duplicates, and precomputes the quali
 The ETL runs in modular stages, which can be executed independently or orchestrated end-to-end through the unified CLI command rsetl. 
 
 1. Transformation – Fetches raw records from source collections and standardizes them.
-2. License normalization – Maps license strings to SPDX identifiers.
-3. Blocking and recovery – Groups related software records from normalized data. 
-4. Metrics removal (optional) – Filters low-information OpenEBench metrics. 
-5. Conflict detection – Identifies inconsistent or duplicate records. 
-6. Simplification – Reduces block complexity for later processing. 
-7. Conversion to JSONL – Formats data for large-scale or LLM-based steps. 
-8. Disambiguation – Uses heuristics and AI-assisted agreement scoring to resolve conflicts. 
-9. Human integration – Incorporates curator decisions from Git-based annotations. 
-10. Merge – Produces final, merged software entries and updates the database. 
-11. FAIRsoft scores and statistics – Computes FAIR compliance metrics and aggregated statistics stored in the database to support visualization and longitudinal monitoring.
-12. Similarity – Embeds tool descriptions and precomputes the top-10 nearest neighbours per tool to power "similar software" recommendations.
+2. Blocking and recovery – Groups related software records from normalized data.
+3. Metrics removal (optional) – Filters low-information OpenEBench metrics.
+4. Conflict detection – Identifies inconsistent or duplicate records.
+5. Simplification – Reduces block complexity for later processing.
+6. Conversion to JSONL – Formats data for large-scale or LLM-based steps.
+7. Disambiguation – Uses heuristics and AI-assisted agreement scoring to resolve conflicts.
+8. Human integration (optional) – Incorporates curator decisions from Git-based annotations.
+9. Merge – Produces final, merged software entries in a staging collection.
+10. License normalization – Maps license strings to SPDX identifiers.
+11. Reindex – Builds the search and filter indexes on the staging collection.
+12. Promote – Archives the live collection and puts the staging one in its place.
+13. FAIRsoft scores – Computes FAIR compliance metrics per tool.
+14. Statistics – Aggregates metrics for visualization and longitudinal monitoring.
+15. Similarity – Embeds tool descriptions and precomputes the top-10 nearest neighbours per tool to power "similar software" recommendations.
 
 Each execution creates a versioned run directory under `data/integration/runs/<run_id>/` with a manifest file tracking inputs, outputs, and environment metadata.
 
@@ -44,6 +47,25 @@ rsetl run
 ``` 
 
 All intermediate and final files are automatically stored in timestamped directories, and a latest symlink always points to the most recent run.
+
+## Semantic search
+
+Two commands prepare the data behind semantic search. They are run separately, after the pipeline, and are not part of `rsetl run`.
+
+1. **Synthetic queries**: an LLM writes example search queries for each tool from its metadata and GitHub README. They are stored in MongoDB.
+2. **Vector index**: tool descriptions and synthetic queries are indexed in [Qdrant](https://qdrant.tech/) for hybrid search (dense embeddings + BM25).
+
+```
+# 1. generate queries through Gepeto
+rsetl synthetic-queries generate
+
+# 2. build or update the vector index
+rsetl search-index
+```
+
+Both steps are incremental: only new or changed tools are processed. Set `QDRANT_URL` and `QDRANT_API_KEY` for the index, `GITHUB_TOKEN` to fetch READMEs, and `GEPETO_API_KEY` to generate queries.
+
+See [search-eval](https://github.com/EvaMart/search-eval) for an explanation and evaluation of the semantic search.
 
 ## Deployment
 

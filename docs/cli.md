@@ -177,6 +177,71 @@ rsetl run-webavailability
 
 ---
 
+### `rsetl synthetic-queries`
+
+Generate the LLM-written search queries used by semantic search. See [Semantic search](pipeline.md#semantic-search).
+
+**Subcommands**
+
+* `generate` — generate queries through Gepeto, with one call per tool.
+* `export` — write the prompts to a JSONL file instead, to run them as an offline batch job.
+* `import` — store an offline batch job's results in MongoDB.
+
+**Options for `export` and `generate`**
+
+* `--collections TEXT` — `tools` for every tool, or a tag to process only the tools that carry it. Default: `tools`.
+* `--limit N` — process at most N tools that need an LLM call.
+* `--force` — regenerate queries that are already up to date, e.g. after switching model.
+* `--prompt-version VERSION` — `2` (default) includes the tool's GitHub README; `1` uses its metadata alone.
+* `--no-readme-fetch` — use only cached READMEs.
+* `--refetch-missing-readmes` — retry repositories cached without a README.
+
+**Other options**
+
+* `export --output PATH` — requests file to write.
+* `import --input PATH...` — results file(s) to read.
+* `generate --model TEXT` — Gepeto model. Default: `GEPETO_QUERY_MODEL`.
+* `generate --workers N` — concurrent LLM calls. Default: `4`.
+* `generate --dry-run` — print queries without storing them.
+
+**Examples**
+
+```bash
+# Try it on 10 tools, storing nothing
+rsetl synthetic-queries generate --limit 10 --dry-run
+
+# Generate queries for all new or changed tools
+rsetl synthetic-queries generate
+```
+
+---
+
+### `rsetl search-index`
+
+Build or update the Qdrant vector index used by semantic search. By default, only new or changed text is embedded.
+
+**Options**
+
+* `--recreate` — drop the index and rebuild it, e.g. after changing the embedding model.
+* `--dry-run` — report what would change without writing.
+* `--limit N` — index only the first N tools.
+* `--batch-size N` — batch size. Default: `256`.
+* `--model TEXT` — embedding model. Default: `SEARCH_EMBEDDING_MODEL`.
+* `--collection TEXT` — Qdrant collection. Default: `tool_search`.
+* `--names` — build the experimental index of tool names instead.
+
+**Examples**
+
+```bash
+# See what would change
+rsetl search-index --dry-run
+
+# Update the index
+rsetl search-index
+```
+
+---
+
 ### `rsetl rollback`
 
 Undo a run's promotion: drop the current tools collection and restore the archive that the run created in its place. See [Tool identity & collection promotion](pipeline.md#tool-identity-collection-promotion).
@@ -342,7 +407,11 @@ GITLAB_TOKEN=...               # disambiguation: metadata
 GEPETO_API_KEY=...             # disambiguation: LLM agreement scoring (Gepeto/BSC)
 GEPETO_MODEL_A=...             # disambiguation: first opinion model id
 GEPETO_MODEL_B=...             # disambiguation: second opinion model id (different family)
-HUGGINGFACE_API_KEY=...        # similarity: embedding model download
+HUGGINGFACE_API_KEY=...        # similarity and search-index: embedding model download
+
+# Semantic search (only for `rsetl search-index`)
+QDRANT_URL=http://localhost:6333
+QDRANT_API_KEY=...
 
 # Scheduling (optional — used only by `rsetl scheduler`, not the VM cron deployment)
 FULL_PIPELINE_CRON=0 1 * * mon,thu           # Phase-A cadence (default)
@@ -398,6 +467,8 @@ rsetl run --help
 rsetl run-transformation --help
 rsetl enrich-publications --help
 rsetl run-webavailability --help
+rsetl synthetic-queries --help
+rsetl search-index --help
 rsetl rollback --help
 rsetl scheduler --help
 rsetl runs --help
