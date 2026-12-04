@@ -12,8 +12,10 @@ ENV PYTHONUNBUFFERED=1 \
 
 # git is only used to stamp a short SHA into the run id; without it the run id
 # falls back to "nogit", which is fine for a containerised deployment.
+# libatomic1 is needed by the Node binary bundled with Playwright, which has to
+# start before `playwright install --with-deps` can install anything itself.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends git ca-certificates \
+    && apt-get install -y --no-install-recommends git ca-certificates libatomic1 \
     && rm -rf /var/lib/apt/lists/*
 
 # Install the CPU-only torch wheel first so sentence-transformers (pulled in by
