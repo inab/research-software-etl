@@ -22,8 +22,8 @@ class BiocondaRecipesPublicationExtractor(PublicationExtractor):
             if raw_data["data"].get("extra"):
                 if raw_data["data"]["extra"].get("identifiers"):
                     for identifier in raw_data["data"]["extra"].get("identifiers"):
-                        reg1 = "https:\/\/doi.org\/(10.([\w.]+?)\/([\w.]+)([\w.\/]+)?)"
-                        reg2 = "doi:(10.([\w.]+?)\/([\w.]+)([\w.\/]+)?)"
+                        reg1 = r"https:\/\/doi.org\/(10.([\w.]+?)\/([\w.]+)([\w.\/]+)?)"
+                        reg2 = r"doi:(10.([\w.]+?)\/([\w.]+)([\w.\/]+)?)"
                         m1 = re.match(reg1, identifier)
                         m2 = re.match(reg2, identifier)
                         if m1:

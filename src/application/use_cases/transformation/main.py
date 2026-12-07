@@ -74,10 +74,18 @@ def process_page(
         return
 
     # 1. Standardize software metadata for every entry -- in memory, no DB.
+    # A failing entry is logged and skipped; the rest of the page goes on.
     standardized_per_entry: List[List[Dict]] = []
     for raw_entry in raw_entries:
         raw_identifier = get_identifier(raw_entry)
-        software_dicts = standardize_entry(raw_identifier, raw_entry, source)
+        try:
+            software_dicts = standardize_entry(raw_identifier, raw_entry, source)
+        except Exception as e:
+            logger.error(
+                f"Skipping entry {raw_identifier}: {type(e).__name__}: {e}",
+                exc_info=logger.isEnabledFor(logging.DEBUG),
+            )
+            software_dicts = []
         standardized_per_entry.append(software_dicts or [])
 
     # 2. Resolve this page's publications in a handful of batched round-trips.

@@ -257,13 +257,20 @@ def validate_and_filter(instance_cls, **data):
 
     # Removing an item can expose another error (e.g. an emptied required list),
     # so repeat while each round removes something.
+    label = f"{instance_cls.__name__} {data.get('name') or data.get('title') or ''}".strip()
     for _ in range(10):
-        logger.warning(
-            f"Could not validate the entire entry. Invalid values will be excluded: {error}"
-        )
         pruned = False
         for detail in error.errors():
-            logger.warning(f"Excluding an invalid value from the entry: {detail}")
+            field = ".".join(str(part) for part in detail["loc"])
+            value = (
+                "missing"
+                if detail["type"] == "missing"
+                else repr(str(detail.get("input"))[:80])
+            )
+            logger.warning(
+                f"Excluded invalid value from {label[:80]}: {field} = {value} "
+                f"({detail['msg']})"
+            )
             pruned = _prune(data, tuple(detail["loc"])) or pruned
         if not pruned:
             raise error

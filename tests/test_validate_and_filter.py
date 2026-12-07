@@ -60,3 +60,23 @@ def test_caller_data_is_not_modified():
 def test_missing_required_field_still_raises():
     with pytest.raises(ValidationError):
         validate_and_filter(instance, webpage=["https://ok.org"])
+
+
+def test_repository_without_url_is_dropped_not_crashing():
+    tool = validate_and_filter(
+        instance,
+        name="x",
+        repository=[{"url": "https://github.com/a/b"}, {"source_isFree": True}],
+    )
+
+    assert [(str(r.url), r.kind.value) for r in tool.repository] == [
+        ("https://github.com/a/b", "github")
+    ]
+
+
+def test_excluded_value_is_logged_on_one_line(caplog):
+    validate_and_filter(instance, name="mytool", webpage=["not a url"])
+
+    lines = [r.getMessage() for r in caplog.records]
+    assert len(lines) == 1
+    assert "mytool" in lines[0] and "webpage.0" in lines[0] and "\n" not in lines[0]

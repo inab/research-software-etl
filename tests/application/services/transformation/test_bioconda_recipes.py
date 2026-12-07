@@ -184,3 +184,15 @@ class TestBiocondaRecipesStandardizer:
 
 
 # TODO: add bioconda recipe test for a tool with repository
+
+
+def test_authors_given_as_name_and_email():
+    # e.g. recipes/gsmap/meta.yaml
+    tool = {"about": {"authors": [{"name": "liyang", "email": "l@w.cn"}, {"email": "x@y.z"}],
+                      "maintainers": [{"name": "wenhao"}]}}
+
+    authors = biocondaRecipesStandardizer.authors(tool)
+
+    assert {"name": "wenhao", "type": "Person", "maintainer": True} in authors
+    assert {"name": "liyang", "type": "Person", "maintainer": False, "email": "l@w.cn"} in authors
+    assert len(authors) == 2

@@ -225,3 +225,27 @@ def test_process_page_upserts_with_publications_and_updates_existing(monkeypatch
     assert created is not None
     assert created["_id"] == new_id
     assert created["data"]["publication"] == []
+
+
+def test_process_page_skips_a_failing_entry_and_keeps_the_rest(monkeypatch, caplog):
+    repos = fake_repos(FakeDatabaseAdapter(), pretools=True)
+
+    def standardize(raw_id, raw, source):
+        if raw_id == "raw_bad":
+            raise KeyError("url")
+        return [_software(name=raw_id)]
+
+    monkeypatch.setattr(main, "standardize_entry", standardize)
+    monkeypatch.setattr(
+        main,
+        "resolve_publications_for_page",
+        lambda entries, source, config, repos: [[] for _ in entries],
+    )
+
+    entries = [{"_id": "raw_ok1"}, {"_id": "raw_bad"}, {"_id": "raw_ok2"}]
+    main.process_page(entries, "biotools", CONFIG, repos)
+
+    for name in ("raw_ok1", "raw_ok2"):
+        assert repos.pretools.get_by_id(pretools_identifier(_software(name=name)))
+    assert repos.pretools.get_by_id(pretools_identifier(_software(name="raw_bad"))) is None
+    assert "Skipping entry raw_bad: KeyError" in caplog.text

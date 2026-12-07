@@ -35,22 +35,23 @@ class repository_item(BaseModel):
         """
         Guess the kind of the repository.
         """
-        if data.get("kind", None):
-            pass
+        # Not a dict, or no url: leave it to field validation, which drops it.
+        if not isinstance(data, dict) or data.get("kind", None):
+            return data
+        url = str(data.get("url") or "")
+        if "github.com" in url:
+            data["kind"] = "github"
+        elif "bitbucket.org" in url:
+            data["kind"] = "bitbucket"
+        elif "sourceforge.net" in url:
+            data["kind"] = "sourceforge"
+        elif "gitlab.com" in url:
+            data["kind"] = "gitlab"
+        elif "anaconda.org/bioconda" in url:
+            data["kind"] = "bioconda"
+        elif "git.bioconductor.org" in url:
+            data["kind"] = "bioconductor"
         else:
-            if "github.com" in data["url"]:
-                data["kind"] = "github"
-            elif "bitbucket.org" in data["url"]:
-                data["kind"] = "bitbucket"
-            elif "sourceforge.net" in data["url"]:
-                data["kind"] = "sourceforge"
-            elif "gitlab.com" in data["url"]:
-                data["kind"] = "gitlab"
-            elif "anaconda.org/bioconda" in data["url"]:
-                data["kind"] = "bioconda"
-            elif "git.bioconductor.org" in data["url"]:
-                data["kind"] = "bioconductor"
-            else:
-                data["kind"] = None
+            data["kind"] = None
 
         return data

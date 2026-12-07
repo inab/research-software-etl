@@ -98,6 +98,14 @@ class Publication(BaseModel):
         """Remove BibTeX braces, LaTeX accents and line breaks (see `clean_title`)."""
         return clean_title(value)
 
+    @field_validator("pmcid", mode="before")
+    @classmethod
+    def drop_pmcid_version(cls, value):
+        """``PMC6966772.4`` names version 4 of the article; the ID is ``PMC6966772``."""
+        if isinstance(value, str):
+            value = re.sub(r"^(PMC\d+)\.\d+$", r"\1", value.strip())
+        return value
+
     @field_validator("doi", mode="before")
     @classmethod
     def clean_doi(cls, value) -> str:

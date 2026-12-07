@@ -1,6 +1,6 @@
 import logging
 from pydantic import HttpUrl, ValidationError
-from typing import List, Dict
+from typing import Dict, List, Optional
 from application.services.transformation.metadata_standardizers import (
     MetadataStandardizer,
 )
@@ -239,6 +239,17 @@ class biocondaRecipesStandardizer(MetadataStandardizer):
         return {}
 
     @staticmethod
+    def person_from_dict(raw: Dict, is_maintainer: bool) -> Optional[Dict]:
+        """A person given as a mapping, e.g. ``{name: ..., email: ...}``."""
+        name = raw.get("name")
+        if not isinstance(name, str) or not name.strip():
+            return None
+        person = {"name": name.strip(), "type": "Person", "maintainer": is_maintainer}
+        if isinstance(raw.get("email"), str) and raw["email"].strip():
+            person["email"] = raw["email"].strip()
+        return person
+
+    @staticmethod
     def convert_names_to_list(names_str):
         # Replace ' and ' with ', ' to standardize separators
         standardized_str = names_str.replace(" and ", ", ")
@@ -265,6 +276,14 @@ class biocondaRecipesStandardizer(MetadataStandardizer):
                     )
 
                 for maintainer in raw_authors:
+                    if isinstance(maintainer, dict):
+                        person = biocondaRecipesStandardizer.person_from_dict(
+                            maintainer, is_maintainer=True
+                        )
+                        if person:
+                            maintainers.add(person["name"])
+                            authors.append(person)
+                        continue
                     maintainers.add(maintainer)
                     # check if this seems a github user
                     github_user = biocondaRecipesStandardizer.extract_github_user(
@@ -286,6 +305,13 @@ class biocondaRecipesStandardizer(MetadataStandardizer):
                     raw_authors = self.convert_names_to_list(raw_authors)
 
                 for author in raw_authors:
+                    if isinstance(author, dict):
+                        person = biocondaRecipesStandardizer.person_from_dict(
+                            author, is_maintainer=False
+                        )
+                        if person and person["name"] not in maintainers:
+                            authors.append(person)
+                        continue
                     if author in maintainers:
                         continue
                     # check if this seems a github user

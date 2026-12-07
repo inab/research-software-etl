@@ -12,14 +12,8 @@ class MetadataStandardizer(ABC):
     @classmethod
     def process_transformation(self, tool):
         """Template method that defines the algorithm steps."""
-        standardized_tools = []
-        try:
-            standardized_tools = self.transform_one(tool, standardized_tools)
-        except Exception as e:
-            logger.error("while transforming tool: " + str(e))
-            raise
-            # raise Exception('while transforming tool: ' + str(e))
-        return standardized_tools
+        # Errors propagate; the caller logs them with the entry's id.
+        return self.transform_one(tool, [])
 
     @classmethod
     def transform_one(self, tool, standardized_tools):
