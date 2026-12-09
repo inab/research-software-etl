@@ -259,6 +259,8 @@ def build_entries(disambiguated_blocks, pretools_by_id, repos: Repositories, sum
                 summary["n_unclear"] += 1
             elif resolution == "manual_review_pending":
                 summary["n_pending"] += 1
+            elif resolution == "llm_skipped":
+                summary["n_llm_skipped"] += 1
 
         except Exception:
             print(f"Error processing block {key}.")
@@ -347,6 +349,7 @@ def merge_and_save_blocks(disambiguated_blocks_file, repos: Repositories):
         "n_inserted_entries": 0,
         "n_pending": 0,
         "n_unclear": 0,
+        "n_llm_skipped": 0,
     }
 
     entries = build_entries(disambiguated_blocks, pretools_by_id, repos, summary)

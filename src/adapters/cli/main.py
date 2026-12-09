@@ -179,6 +179,16 @@ def main(argv: list[str] | None = None) -> int:
         help="Run the disambiguation stage without creating conflict files or GitHub issues.",
     )
     run_p.add_argument(
+        "--no-llm",
+        dest="no_llm",
+        action="store_true",
+        help=(
+            "Run without calling the LLM (Gepeto): conflicts without a cached "
+            "decision are skipped and left out of merge, and the promote stage "
+            "is not run, so the live tools collection is not replaced."
+        ),
+    )
+    run_p.add_argument(
         "--updated-within-days",
         type=int,
         default=30,
@@ -360,6 +370,7 @@ def main(argv: list[str] | None = None) -> int:
                 only_stage=args.only_stage,
                 resume_run=args.resume_run,
                 dry_run_disambiguation=args.dry_run_disambiguation,
+                no_llm=args.no_llm,
                 updated_within_days=args.updated_within_days,
             )
             return 0

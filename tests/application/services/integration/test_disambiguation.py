@@ -194,3 +194,84 @@ async def test_conflict_entries_are_hydrated_from_pretools(
     )
 
     assert "ale/cmd" not in result, "an unhydratable conflict must not resolve"
+
+
+def _proxy_must_not_run(monkeypatch):
+    def proxy(*args, **kwargs):
+        raise AssertionError("--no-llm must not reach the LLM")
+
+    monkeypatch.setattr(
+        "application.services.integration.disambiguation.pair_scoring.decision_agreement_proxy",
+        proxy,
+    )
+
+
+@pytest.mark.asyncio
+async def test_no_llm_skips_undecided_conflicts(monkeypatch, tmp_path, repos, clients):
+    """Without a cached decision, a --no-llm run records the conflict as skipped:
+    no LLM call, no conflict file, no issue."""
+    _proxy_must_not_run(monkeypatch)
+
+    result = await disambiguate_blocks(
+        conflicts_blocks_sets[0],
+        blocks,
+        config=config_in(tmp_path),
+        run_id="test-run",
+        clients=clients,
+        repos=repos,
+        no_llm=True,
+    )
+
+    assert result["ale/cmd"]["resolution"] == "llm_skipped"
+    assert not clients.github.commits
+    assert not clients.github.issues
+    # Blocks without a conflict are resolved as usual.
+    assert result["mapcaller/cmd"]["resolution"] == "no_conflict"
+
+
+@pytest.mark.asyncio
+async def test_no_llm_reuses_cached_decisions(monkeypatch, tmp_path, repos, clients):
+    """A conflict whose pairs were all decided before is resolved without the LLM."""
+    config = config_in(tmp_path)
+
+    _stub_proxy(monkeypatch, "different")
+    first = await disambiguate_blocks(
+        conflicts_blocks_sets[0], blocks, config=config, run_id="r1",
+        clients=clients, repos=repos,
+    )
+    config.disambiguated_blocks_path.write_text("")
+
+    _proxy_must_not_run(monkeypatch)
+    second = await disambiguate_blocks(
+        conflicts_blocks_sets[0], blocks, config=config, run_id="r2",
+        clients=clients, repos=repos, no_llm=True,
+    )
+
+    assert second["ale/cmd"]["resolution"] == first["ale/cmd"]["resolution"]
+    assert set(second["ale/cmd"]["merged_entries"]) == set(
+        first["ale/cmd"]["merged_entries"]
+    )
+
+
+@pytest.mark.asyncio
+async def test_normal_run_retries_llm_skipped_blocks(
+    monkeypatch, tmp_path, repos, clients
+):
+    """Resuming a --no-llm run without the flag disambiguates the skipped blocks."""
+    config = config_in(tmp_path)
+
+    _proxy_must_not_run(monkeypatch)
+    await disambiguate_blocks(
+        conflicts_blocks_sets[0], blocks, config=config, run_id="r",
+        clients=clients, repos=repos, no_llm=True,
+    )
+
+    _stub_proxy(monkeypatch, "different")
+    result = await disambiguate_blocks(
+        conflicts_blocks_sets[0], blocks, config=config, run_id="r",
+        clients=clients, repos=repos,
+    )
+
+    assert result["ale/cmd"]["resolution"] != "llm_skipped"
+    on_disk = load_dict_from_jsonl(config.disambiguated_blocks_path)
+    assert on_disk["ale/cmd"]["resolution"] != "llm_skipped"

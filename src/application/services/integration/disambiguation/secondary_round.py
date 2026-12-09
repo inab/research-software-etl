@@ -2,6 +2,7 @@ from application.services.integration.disambiguation.utils import (
     load_dict_from_jsonl,
     update_jsonl_record,
 )
+from application.services.integration.disambiguation.results import LLM_SKIPPED
 from datetime import datetime
 
 
@@ -17,7 +18,10 @@ def generate_secondary_conflicts(disambiguated_blocks):
         if isinstance(record, dict):
             unmerged = record.get("unmerged_entries", [])
             resolution = record.get("resolution", None)
-            if len(unmerged) > 1 and resolution != "manual_review_pending":
+            if len(unmerged) > 1 and resolution not in (
+                "manual_review_pending",
+                LLM_SKIPPED,
+            ):
 
                 secondary_counter += 1
                 new_id = f"{parent_id}_secondary_{secondary_counter}"
@@ -38,7 +42,14 @@ def generate_secondary_conflicts(disambiguated_blocks):
 
 
 async def run_second_round(
-    blocks, config, run_id, disambiguate_blocks_func, clients, repos, dry_run
+    blocks,
+    config,
+    run_id,
+    disambiguate_blocks_func,
+    clients,
+    repos,
+    dry_run,
+    no_llm=False,
 ):
     """
     Loads existing disambiguation results and conflict blocks,
@@ -81,6 +92,7 @@ async def run_second_round(
         clients,
         repos,
         dry_run=dry_run,
+        no_llm=no_llm,
     )
 
     print("✅ Second round of disambiguation completed.")

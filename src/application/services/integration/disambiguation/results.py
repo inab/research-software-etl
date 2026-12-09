@@ -245,6 +245,32 @@ def build_disambiguated_record_manual(
     return {block_id: record}
 
 
+LLM_SKIPPED = "llm_skipped"
+
+
+def build_llm_skipped_record(block_id, block, n_undecided_pairs):
+    """
+    Record a conflict left undecided because the run was told not to call the LLM.
+
+    Written by ``--no-llm`` runs for a conflict with at least one pair that has no
+    cached decision. Merge skips the block, exactly as it skips one pending manual
+    review, so its entries are missing from the collection that run builds. A
+    normal run drops these records on load and disambiguates the block again.
+    """
+    record = build_disambiguated_record_manual(block_id, block, issue_url=None)
+    record[block_id].update(
+        {
+            "resolution": LLM_SKIPPED,
+            "source": "auto:no-llm",
+            "notes": (
+                f"Not disambiguated: {n_undecided_pairs} pair(s) had no cached "
+                "decision and the run was started with --no-llm."
+            ),
+        }
+    )
+    return record
+
+
 def build_disambiguated_record_after_human(conflict_id, conflict, decision):
     """
     Build a disambiguated record after a human annotation has been made.

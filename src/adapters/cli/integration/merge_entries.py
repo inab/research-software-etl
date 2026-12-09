@@ -21,6 +21,9 @@ def print_summary(summary):
     print(f"     '-- For human review: {summary['n_pending']}")
     print(f"     |")
     print(f"     '-- Unclear for human: {summary['n_unclear']}")
+    if summary.get("n_llm_skipped"):
+        print(f"     |")
+        print(f"     '-- Skipped, need the LLM (--no-llm): {summary['n_llm_skipped']}")
     print("---------------------------------")
 
     identities = summary.get("identities")

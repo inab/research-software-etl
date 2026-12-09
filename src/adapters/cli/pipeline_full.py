@@ -135,6 +135,7 @@ def _resolve_selected_stages(
     remove_opeb_metrics: bool = True,
     human_updates: bool = True,
     do_merge_to_db: bool = True,
+    no_llm: bool = False,
 ) -> list[str]:
     if only_stage:
         _validate_stage(only_stage, "--only")
@@ -163,6 +164,10 @@ def _resolve_selected_stages(
         for stage in ("merge", "reindex", "promote"):
             if stage in selected:
                 selected.remove(stage)
+    # A --no-llm run leaves the conflicts that need the LLM out of the collection
+    # it builds. It may build and finish staging, but never swap it in.
+    if no_llm and "promote" in selected:
+        selected.remove("promote")
 
     return selected
 
@@ -260,6 +265,7 @@ def run_full(
     only_stage: Optional[str] = None,
     resume_run: Optional[str | Path] = None,
     dry_run_disambiguation: bool = False,
+    no_llm: bool = False,
     updated_within_days: int = 30,
     pair_wise_decisions_file: (
         str | Path
@@ -315,7 +321,14 @@ def run_full(
         remove_opeb_metrics=remove_opeb_metrics,
         human_updates=human_updates,
         do_merge_to_db=do_merge_to_db,
+        no_llm=no_llm,
     )
+    if no_llm:
+        print(
+            "ℹ️  --no-llm: conflicts without a cached decision are skipped, and the "
+            "promote stage is left out; staging is built but the live collection "
+            "is not replaced."
+        )
 
     # Reindex needs the admin token. Check it before any stage runs, so a missing
     # token fails here rather than hours later, after merge.
@@ -478,7 +491,9 @@ def run_full(
 
     if should_run("disambiguation"):
         print("=== Stage: disambiguation ===")
-        _require_env(["GITHUB_TOKEN", "GITLAB_TOKEN", "GEPETO_API_KEY"])
+        _require_env(
+            ["GITHUB_TOKEN", "GITLAB_TOKEN"] + ([] if no_llm else ["GEPETO_API_KEY"])
+        )
         cmd = [
             python_exe,
             "-m",
@@ -501,6 +516,8 @@ def run_full(
 
         if dry_run_disambiguation:
             cmd.append("--dry-run")
+        if no_llm:
+            cmd.append("--no-llm")
 
         _run(cmd, cwd=wd)
 
@@ -698,6 +715,7 @@ def run_full(
             "human_updates": human_updates,
             "do_merge_to_db": do_merge_to_db,
             "dry_run_disambiguation": dry_run_disambiguation,
+            "no_llm": no_llm,
             "updated_within_days": updated_within_days,
         },
     }
@@ -728,6 +746,7 @@ def run_full(
             "human_updates": human_updates,
             "do_merge_to_db": do_merge_to_db,
             "dry_run_disambiguation": dry_run_disambiguation,
+            "no_llm": no_llm,
             "updated_within_days": updated_within_days,
         },
         "latest_execution": execution_record,

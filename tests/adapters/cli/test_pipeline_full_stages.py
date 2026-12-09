@@ -76,3 +76,13 @@ def test_stage_run_alone_targets_live():
     assert not _targets_staging(_resolve_selected_stages(only_stage="reindex"))
     assert not _targets_staging(_resolve_selected_stages(only_stage="license-normalization"))
     assert not _targets_staging(_resolve_selected_stages(do_merge_to_db=False))
+
+
+def test_no_llm_never_promotes():
+    # A --no-llm run leaves undecided conflicts out of staging; swapping that in
+    # would drop those tools from the live collection.
+    selected = _resolve_selected_stages(no_llm=True)
+    assert "promote" not in selected
+    assert "merge" in selected
+    assert "reindex" in selected
+    assert _resolve_selected_stages(only_stage="promote", no_llm=True) == []

@@ -11,7 +11,9 @@ from application.services.integration.disambiguation.utils import load_dict_from
 logger = logging.getLogger(__name__)
 
 
-async def run_full_disambiguation(config, run_id, clients, repos, dry_run):
+async def run_full_disambiguation(
+    config, run_id, clients, repos, dry_run, no_llm=False
+):
     """
     Disambiguate every block, then keep re-running on the conflicts that remain.
 
@@ -36,6 +38,7 @@ async def run_full_disambiguation(config, run_id, clients, repos, dry_run):
         clients=clients,
         repos=repos,
         dry_run=dry_run,
+        no_llm=no_llm,
     )
 
     unresolved_keys = [k for k in conflict_blocks if k not in disambiguated_blocks]
@@ -57,6 +60,7 @@ async def run_full_disambiguation(config, run_id, clients, repos, dry_run):
             clients=clients,
             repos=repos,
             dry_run=dry_run,
+            no_llm=no_llm,
         )
 
         # Reload conflict_blocks to see what's left

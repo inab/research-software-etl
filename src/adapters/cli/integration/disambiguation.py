@@ -106,6 +106,12 @@ async def main():
         help="Run disambiguation without creating conflict files or GitHub issues. Prints how many issues would be created and the pair IDs involved.",
     )
 
+    parser.add_argument(
+        "--no-llm",
+        action="store_true",
+        help="Do not call the LLM. Conflicts with a cached pair decision are resolved; the rest are recorded as llm_skipped and left out of merge.",
+    )
+
     args = parser.parse_args()
 
     from infrastructure.logging_config import resolve_level, setup_stage_logging
@@ -129,9 +135,10 @@ async def main():
         pair_decisions_path=args.pair_wise_decisions_file,
         proxy_results_path=args.proxy_results_file,
     )
-    credentials = Credentials.from_env().require(
-        "github_token", "gitlab_token", "gepeto_api_key"
-    )
+    required = ["github_token", "gitlab_token"]
+    if not args.no_llm:
+        required.append("gepeto_api_key")
+    credentials = Credentials.from_env().require(*required)
     clients = ExternalClients.from_credentials(credentials)
     repos = from_config(config)
 
@@ -149,6 +156,7 @@ async def main():
         clients=clients,
         repos=repos,
         dry_run=args.dry_run,
+        no_llm=args.no_llm,
     )
 
     logger.info("Disambiguation finished!")
