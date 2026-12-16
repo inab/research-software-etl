@@ -23,7 +23,8 @@ rsetl run --until <stage>                  # run up to and including a stage
 rsetl run --only <stage>                   # run exactly one stage
 rsetl run --resume-run <run_id_or_path>    # resume a previous run
 rsetl run --tag <label>                    # tag this run for identification
-rsetl run --dry-run-disambiguation         # disambiguation without creating GitHub issues
+rsetl run --dry-run-disambiguation         # disambiguation without creating GitHub issues (testing only)
+rsetl run --no-issues                      # LLM disambiguation; disagreements stay pending, no issues opened
 rsetl check-env                            # validate env vars and API connectivity
 rsetl runs list / show <id> / latest       # inspect past runs
 ```

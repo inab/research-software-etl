@@ -164,8 +164,8 @@ def _resolve_selected_stages(
         for stage in ("merge", "reindex", "promote"):
             if stage in selected:
                 selected.remove(stage)
-    # A --no-llm run leaves the conflicts that need the LLM out of the collection
-    # it builds. It may build and finish staging, but never swap it in.
+    # A --no-llm run leaves the conflicts that need the LLM undecided, their
+    # entries unmerged. It may build and finish staging, but never swap it in.
     if no_llm and "promote" in selected:
         selected.remove("promote")
 
@@ -266,6 +266,7 @@ def run_full(
     resume_run: Optional[str | Path] = None,
     dry_run_disambiguation: bool = False,
     no_llm: bool = False,
+    no_issues: bool = False,
     updated_within_days: int = 30,
     pair_wise_decisions_file: (
         str | Path
@@ -328,6 +329,11 @@ def run_full(
             "ℹ️  --no-llm: conflicts without a cached decision are skipped, and the "
             "promote stage is left out; staging is built but the live collection "
             "is not replaced."
+        )
+    if no_issues:
+        print(
+            "ℹ️  --no-issues: conflicts the models disagree on are kept pending, "
+            "their entries unmerged; no conflict files or GitHub issues are opened."
         )
 
     # Reindex needs the admin token. Check it before any stage runs, so a missing
@@ -518,6 +524,8 @@ def run_full(
             cmd.append("--dry-run")
         if no_llm:
             cmd.append("--no-llm")
+        if no_issues:
+            cmd.append("--no-issues")
 
         _run(cmd, cwd=wd)
 
@@ -716,6 +724,7 @@ def run_full(
             "do_merge_to_db": do_merge_to_db,
             "dry_run_disambiguation": dry_run_disambiguation,
             "no_llm": no_llm,
+            "no_issues": no_issues,
             "updated_within_days": updated_within_days,
         },
     }
@@ -747,6 +756,7 @@ def run_full(
             "do_merge_to_db": do_merge_to_db,
             "dry_run_disambiguation": dry_run_disambiguation,
             "no_llm": no_llm,
+            "no_issues": no_issues,
             "updated_within_days": updated_within_days,
         },
         "latest_execution": execution_record,

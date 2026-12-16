@@ -5,7 +5,9 @@ from application.services.integration.disambiguation.results import (
     build_disambiguated_record,
     build_disambiguated_record_manual,
     build_llm_skipped_record,
+    build_manual_review_without_issue_record,
     build_no_conflict_record,
+    is_pending_without_issue,
 )
 from application.services.integration.disambiguation.pair_scoring import (
     PairScoringService,
@@ -48,6 +50,7 @@ async def process_conflict(
     repos,
     dry_run=False,
     no_llm=False,
+    no_issues=False,
 ):
     """
     Process a single conflict block: build pairs, disambiguate them, and return
@@ -66,6 +69,10 @@ async def process_conflict(
     With ``no_llm`` nothing is scored: cached decisions are still reused, and a
     block with any pair left undecided returns an ``llm_skipped`` record without
     enriching links, calling the LLM or opening an issue.
+
+    With ``no_issues`` pairs are scored as usual and agreed verdicts recorded, but
+    a disagreement opens no conflict file or issue: the block returns a
+    ``manual_review_pending`` record with ``issue_created`` False.
     """
     scoring = PairScoringService(
         clients,
@@ -88,6 +95,7 @@ async def process_conflict(
     first_issue_url = None
     dry_run_first_manual_record = None
     undecided_pairs = 0
+    disagreements = 0
 
     for conflict_pair in conflict_pairs:
         n += 1
@@ -121,6 +129,10 @@ async def process_conflict(
 
         # 4) Proxy disagreement -> manual review needed
         manual_review_needed = True
+        disagreements += 1
+        if no_issues:
+            continue
+
         issue_url, dry_run_record = review.open_issue(
             conflict,
             conflict_pair,
@@ -147,6 +159,16 @@ async def process_conflict(
         )
         return build_llm_skipped_record(conflict_name, conflict, undecided_pairs)
 
+    if manual_review_needed and no_issues:
+        logger.info(
+            "No issue opened for %s: the models disagreed on %s pair(s) (--no-issues)",
+            conflict_name,
+            disagreements,
+        )
+        return build_manual_review_without_issue_record(
+            conflict_name, conflict, disagreements
+        )
+
     if manual_review_needed:
         if dry_run:
             return dry_run_first_manual_record
@@ -168,6 +190,7 @@ async def disambiguate_blocks(
     repos,
     dry_run=False,
     no_llm=False,
+    no_issues=False,
 ):
     """
     Disambiguate all blocks.
@@ -185,15 +208,22 @@ async def disambiguate_blocks(
     With ``no_llm``, conflicts that would need the LLM get an ``llm_skipped``
     record (see ``process_conflict``). Without it, ``llm_skipped`` records left by
     an earlier ``--no-llm`` pass over the same run are disambiguated again.
+
+    With ``no_issues``, a disagreement is recorded as pending without opening an
+    issue (see ``process_conflict``). Without it, such records left by an earlier
+    ``--no-issues`` pass are disambiguated again, so their issues get opened.
     """
     disambiguated_blocks_path = config.disambiguated_blocks_path
     disambiguated_blocks = load_dict_from_jsonl(disambiguated_blocks_path)
-    if not no_llm:
-        disambiguated_blocks = {
-            key: record
-            for key, record in disambiguated_blocks.items()
-            if record.get("resolution") != LLM_SKIPPED
-        }
+
+    def _redo(record):
+        if not no_llm and record.get("resolution") == LLM_SKIPPED:
+            return True
+        return not no_issues and is_pending_without_issue(record)
+
+    disambiguated_blocks = {
+        key: record for key, record in disambiguated_blocks.items() if not _redo(record)
+    }
 
     # best_pair maps each pair_key to the single highest-priority decision
     # (human > LLM, otherwise most informed / recent).
@@ -227,6 +257,7 @@ async def disambiguate_blocks(
                         repos,
                         dry_run=dry_run,
                         no_llm=no_llm,
+                        no_issues=no_issues,
                     )
 
                     # In dry-run mode, collect manual-review candidates for summary.

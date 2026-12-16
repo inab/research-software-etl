@@ -184,8 +184,20 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help=(
             "Run without calling the LLM (Gepeto): conflicts without a cached "
-            "decision are skipped and left out of merge, and the promote stage "
-            "is not run, so the live tools collection is not replaced."
+            "decision are skipped and their entries kept unmerged, and the "
+            "promote stage is not run, so the live tools collection is not "
+            "replaced."
+        ),
+    )
+    run_p.add_argument(
+        "--no-issues",
+        dest="no_issues",
+        action="store_true",
+        help=(
+            "Disambiguate with the LLM as usual, but open no conflict files or "
+            "GitHub issues for curators: a conflict the models disagree on is "
+            "kept pending, its entries unmerged. A later run without the flag "
+            "opens the issues."
         ),
     )
     run_p.add_argument(
@@ -371,6 +383,7 @@ def main(argv: list[str] | None = None) -> int:
                 resume_run=args.resume_run,
                 dry_run_disambiguation=args.dry_run_disambiguation,
                 no_llm=args.no_llm,
+                no_issues=args.no_issues,
                 updated_within_days=args.updated_within_days,
             )
             return 0

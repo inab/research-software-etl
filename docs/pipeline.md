@@ -68,9 +68,9 @@ The full pipeline is composed of the following stages, in execution order:
 | 3 | **Conflict detection** | `src.adapters.cli.integration.conflict_detection` | Identifies disconnected records within blocks as potential identity conflicts. | — |
 | — | **Simplify blocks** | `scripts/utils/simplify_grouped_entries.py` | Reduces block structure to the minimal representation needed downstream. | — |
 | — | **JSON to JSONL conversion** | `scripts/utils/json_to_jsonl.py` | Converts conflict and block files into JSONL format. | — |
-| 4 | **Disambiguation** | `src.adapters.cli.integration.disambiguation` | Resolves conflicts using heuristics and LLM-based agreement scoring. Can generate manual-review issues for unresolved cases. | Gepeto, GitHub, GitLab |
+| 4 | **Disambiguation** | `src.adapters.cli.integration.disambiguation` | Resolves conflicts using heuristics and LLM-based agreement scoring. Opens manual-review issues for conflicts the models disagree on, unless run with `--no-issues`. See [Disambiguation modes & unresolved blocks](#disambiguation-modes-unresolved-blocks). | Gepeto, GitHub, GitLab |
 | 5 | **Human updates** | `src.adapters.cli.integration.update_disambiguation_after_human_resolution` | Integrates curator decisions from `human_annotations/` into the disambiguation output. | Git |
-| 6 | **Merge** | `src.adapters.cli.integration.merge_entries` | Consolidates resolved records into unified software entries, carrying each tool's `_id` over from the previous run, into the staging collection. See [Tool identity & collection promotion](#tool-identity-collection-promotion). | MongoDB |
+| 6 | **Merge** | `src.adapters.cli.integration.merge_entries` | Consolidates resolved records into unified software entries, carrying each tool's `_id` over from the previous run, into the staging collection. Blocks still waiting on a decision are kept, unmerged. See [Tool identity & collection promotion](#tool-identity-collection-promotion) and [What merge builds](#what-merge-builds). | MongoDB |
 | 7 | **License normalization** | `src.adapters.cli.post_transformation.normalize_licenses` | Maps license information to standardized SPDX identifiers. Runs **after** merge — it rewrites `data.license` in the staging collection merge just built. | MongoDB |
 | 8 | **Reindex** | `src.adapters.cli.integration.reindex` | Asks the Observatory API to build the search/filter indexes on the staging collection, before it goes live. See [Tool indexes & reindexing](#tool-indexes-reindexing). | Observatory API |
 | 9 | **Promote** | `src.adapters.cli.integration.promote` | Archives the live `tools` collection and renames the staging one into its place. | MongoDB |
@@ -124,6 +124,16 @@ Use this when you want to execute the full pipeline in one pass.
 ```bash
 rsetl run --tag <TAG>
 ```
+
+### Scheduled run without curation work
+
+Use this for unattended runs that should resolve what the LLM can, but not open GitHub issues for curators.
+
+```bash
+rsetl run --no-issues
+```
+
+Conflicts the two models disagree on stay `manual_review_pending`, their entries kept unmerged, and the run promotes as usual. To hand them to curators later, run once without the flag. See [Disambiguation modes & unresolved blocks](#disambiguation-modes-unresolved-blocks).
 
 ### Resume a specific run
 
@@ -191,6 +201,80 @@ The `manifest.json` file records:
 
 ---
 
+## Disambiguation modes & unresolved blocks
+
+### How a conflict is decided
+
+Conflict detection splits a block into **remaining** entries (connected to each other) and **disconnected** ones. Disambiguation compares each disconnected entry with the remaining ones, one **pair** at a time:
+
+1. **Cached decision.** If `pair_decisions.jsonl` already holds a decision for the pair (from a curator or an earlier LLM verdict), it is reused. Curator decisions take precedence over LLM ones.
+2. **Agreement proxy.** Otherwise the pair is sent to two different Gepeto models, `GEPETO_MODEL_A` and `GEPETO_MODEL_B` (default `glm5.3-fp8` and `Qwen3.8-27B`). If they agree, the verdict (`same` / `different`) is appended to `pair_decisions.jsonl` and the pair is settled for good.
+3. **Disagreement.** If they disagree, a curator is needed. In a normal run a conflict file is committed and a GitHub issue opened, and the block is recorded as `manual_review_pending` with the issue URL in its notes. The **human updates** stage later reads curators' decisions from `human_conflicts_log.jsonl`, by issue URL, and resolves the block.
+
+If neither model returns a verdict (usually a Gepeto outage or a model id it no longer serves), the conflict counts as an error and is retried on the next run; no issue is opened.
+
+### Modes
+
+The disambiguation stage has three switches, for runs that must not call the LLM or must not create curation work:
+
+| | Normal | `--no-issues` | `--no-llm` | `--dry-run-disambiguation` |
+|:--|:--|:--|:--|:--|
+| Reuses cached pair decisions | yes | yes | yes | yes |
+| Calls Gepeto for new pairs | yes | yes | **no** | yes |
+| Saves agreed verdicts to `pair_decisions.jsonl` | yes | yes | — | yes |
+| On disagreement | conflict file + GitHub issue; block `manual_review_pending` | **no file, no issue**; block `manual_review_pending`, `issue_created: false` | — (block `llm_skipped` if any pair is undecided) | no file, no issue; block **not recorded**, re-asked in every second round |
+| Entries of undecided blocks | kept, unmerged | kept, unmerged | kept, unmerged | **missing** from the collection |
+| `promote` runs | yes | yes | **no** | yes |
+| Use it for | runs curators will follow up | scheduled runs | no Gepeto access | testing only |
+
+`--no-issues` and `--no-llm` are available on `rsetl run` and on the disambiguation module itself; `rsetl run --dry-run-disambiguation` passes `--dry-run` to it.
+
+!!! warning "`--dry-run-disambiguation` is not a scheduling mode"
+    It writes no record for a conflict the models disagree on, so the stage treats it as unresolved and asks the models again in each of up to five second rounds, and merge never sees the block. Use `--no-issues` when the goal is only to avoid opening issues.
+
+### Resuming without the flag
+
+Records left by `--no-issues` and `--no-llm` are provisional. When the disambiguation stage runs **without** the flag that wrote them, over the same run directory or a later run, it discards them on load and decides the block again:
+
+- an `llm_skipped` block is sent to the LLM;
+- a `manual_review_pending` block with `issue_created: false` is asked again, and if the models still disagree, its conflict file and GitHub issue are opened.
+
+Pairs already decided are not asked again: their verdicts are in `pair_decisions.jsonl`. The **human updates** stage skips blocks pending without an issue, as there is no curator decision to look up, and reports how many there were (`Total conflicts pending without an issue (--no-issues)`).
+
+### What merge builds
+
+Merge turns each disambiguated block into one or more tools, according to its `resolution` (`entry_groups` in `src/application/use_cases/integration/merge_entries.py`):
+
+| Resolution | Tools built |
+|:--|:--|
+| `no_conflict`, `merged` | One tool from `merged_entries`. |
+| `partial` | One tool from `merged_entries`, plus one from `unmerged_entries` when it holds a single entry. Several unmerged entries are sent to a second disambiguation round, which writes blocks of their own. |
+| `partial_unclear` | As `partial`, plus one tool per entry in `unclear_entries`. |
+| `manual_review_pending`, `unclear`, `llm_skipped` | **Waiting on a decision.** The undisputed `merged_entries` as one tool, and **each disputed entry as a tool of its own**. |
+| anything else | Nothing. Logged as a warning and counted as `Unknown resolution`. |
+
+Blocks waiting on a decision are kept rather than dropped because the run replaces the live collection: a dropped block would take its tools off the Observatory, and retire their ids, for as long as the decision is owed. Kept apart, a disputed entry may show as a possible duplicate until it is decided; the run that has the decision merges it, and [identity carry-over](#tool-identity-collection-promotion) keeps the surviving tool's id.
+
+The merge summary reports both kinds of block (illustrative numbers):
+
+```text
+Iterated over 1000 blocks.
+ |
+ |-- Resolved: 960 blocks.
+ |
+ |-- Waiting on a decision: 40 blocks, entries kept unmerged.
+ |    |
+ |    '-- For human review: 30
+ |    |
+ |    '-- Unclear for human: 2
+ |    |
+ |    '-- Skipped, need the LLM (--no-llm): 8
+ |
+ '-- Inserted 1052 entries in db (81 from blocks waiting on a decision).
+```
+
+---
+
 ## Tool identity & collection promotion
 
 A tool's `_id` must **outlive the run that produced it**: FAIR scores upsert on `computationsDev.createdFrom = [str(tool._id)]`, and the front-end looks tools up by `similaritiesDev.tool_id`. If merge minted a fresh `_id` every run, all of those references would go stale.
@@ -243,6 +327,8 @@ The pipeline can run on a schedule via an optional APScheduler-based runner (`sr
   ```bash
   rsetl run --no-human-updates
   ```
+
+  Add `--no-issues` if the scheduled runs should not open GitHub issues either; conflicts the models disagree on then wait, unmerged, until a run without the flag (see [Disambiguation modes & unresolved blocks](#disambiguation-modes-unresolved-blocks)).
 
 - **Phase B — curator-triggered.** After curators close the open GitHub issues, apply their decisions and continue:
 
@@ -352,5 +438,6 @@ See [search-eval](https://github.com/EvaMart/search-eval) for an explanation and
 - Use `rsetl runs list` and `rsetl runs latest` to identify available runs.
 - Use `--only` for targeted recomputation of individual stages.
 - Use `--dry-run-disambiguation` to test the disambiguation stage without creating conflict files or GitHub issues.
+- Use `--no-issues` for runs that should disambiguate with the LLM but not open issues for curators; disagreements stay pending, their entries unmerged. See [Disambiguation modes & unresolved blocks](#disambiguation-modes-unresolved-blocks).
 - See [CLI Reference](cli.md) for all available command-line options.
 - See [Development Guide](development.md) for extending or customizing stages.

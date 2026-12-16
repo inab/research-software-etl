@@ -271,6 +271,38 @@ def build_llm_skipped_record(block_id, block, n_undecided_pairs):
     return record
 
 
+def build_manual_review_without_issue_record(block_id, block, n_disagreements):
+    """
+    Record a conflict the models disagreed on, when the run opens no issues.
+
+    Written by ``--no-issues`` runs. It is a ``manual_review_pending`` record like
+    any other -- merge keeps its entries unmerged, second rounds leave it alone --
+    but without a conflict file or GitHub issue behind it, so ``issue_created`` is
+    False and the human-updates stage has nothing to look up. A run without the
+    flag drops these records on load and disambiguates the block again, which is
+    when the issue gets opened.
+    """
+    record = build_disambiguated_record_manual(block_id, block, issue_url=None)
+    record[block_id].update(
+        {
+            "issue_created": False,
+            "notes": (
+                f"Manual review needed: the models disagreed on "
+                f"{n_disagreements} pair(s). No issue opened (--no-issues)."
+            ),
+        }
+    )
+    return record
+
+
+def is_pending_without_issue(record) -> bool:
+    """True for a ``manual_review_pending`` record written by a --no-issues run."""
+    return (
+        record.get("resolution") == "manual_review_pending"
+        and record.get("issue_created") is False
+    )
+
+
 def build_disambiguated_record_after_human(conflict_id, conflict, decision):
     """
     Build a disambiguated record after a human annotation has been made.

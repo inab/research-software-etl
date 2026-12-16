@@ -109,7 +109,13 @@ async def main():
     parser.add_argument(
         "--no-llm",
         action="store_true",
-        help="Do not call the LLM. Conflicts with a cached pair decision are resolved; the rest are recorded as llm_skipped and left out of merge.",
+        help="Do not call the LLM. Conflicts with a cached pair decision are resolved; the rest are recorded as llm_skipped, and merge keeps their entries unmerged.",
+    )
+
+    parser.add_argument(
+        "--no-issues",
+        action="store_true",
+        help="Call the LLM as usual, but open no conflict files or GitHub issues: a conflict the models disagree on is recorded as manual_review_pending without an issue, and merge keeps its entries unmerged.",
     )
 
     args = parser.parse_args()
@@ -157,6 +163,7 @@ async def main():
         repos=repos,
         dry_run=args.dry_run,
         no_llm=args.no_llm,
+        no_issues=args.no_issues,
     )
 
     logger.info("Disambiguation finished!")

@@ -10,20 +10,33 @@ def print_summary(summary):
 
     print("✨ Merging completed! ✨")
     print("----------- Summary -------------")
+    n_unresolved = (
+        summary["n_pending"] + summary["n_unclear"] + summary["n_llm_skipped"]
+    )
     print(f"Iterated over {summary['N']} blocks.")
-    print(f" |")
-    print(f" |-- Processed {summary['n_processed']} blocks.")
-    print(f" |    |")
-    print(f" |    '-- Inserted {summary['n_inserted_entries']} entries in db.")
-    print(f" |   ")
-    print(f" '-- Still {summary['N'] - summary['n_processed']} blocks pending.")
-    print(f"     |")
-    print(f"     '-- For human review: {summary['n_pending']}")
-    print(f"     |")
-    print(f"     '-- Unclear for human: {summary['n_unclear']}")
+    print(" |")
+    print(f" |-- Resolved: {summary['n_processed']} blocks.")
+    print(" |")
+    print(f" |-- Waiting on a decision: {n_unresolved} blocks, entries kept unmerged.")
+    print(" |    |")
+    print(f" |    '-- For human review: {summary['n_pending']}")
+    print(" |    |")
+    print(f" |    '-- Unclear for human: {summary['n_unclear']}")
     if summary.get("n_llm_skipped"):
-        print(f"     |")
-        print(f"     '-- Skipped, need the LLM (--no-llm): {summary['n_llm_skipped']}")
+        print(" |    |")
+        print(f" |    '-- Skipped, need the LLM (--no-llm): {summary['n_llm_skipped']}")
+    if summary.get("n_unknown_resolution"):
+        print(" |")
+        print(
+            f" |-- Unknown resolution, left out: {summary['n_unknown_resolution']}"
+            " blocks."
+        )
+    print(" |")
+    print(
+        f" '-- Inserted {summary['n_inserted_entries']} entries in db"
+        f" ({summary.get('n_kept_unmerged_entries', 0)} from blocks waiting on a"
+        " decision)."
+    )
     print("---------------------------------")
 
     identities = summary.get("identities")

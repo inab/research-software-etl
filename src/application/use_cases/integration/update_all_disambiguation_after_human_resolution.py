@@ -1,5 +1,6 @@
 from application.services.integration.disambiguation.results import (
     build_disambiguated_record_after_human,
+    is_pending_without_issue,
 )
 from application.services.integration.disambiguation.utils import (
     load_dict_from_jsonl,
@@ -85,9 +86,15 @@ def run_disambiguation_after_human_annotation(
 
     conflicts_updated = 0
     not_found = []
+    without_issue = 0
 
     for conflict_id, block in disambiguated_blocks.items():
         if block.get("resolution") != "manual_review_pending":
+            continue
+
+        # Left pending by a --no-issues run: no issue, so no curator decision yet.
+        if is_pending_without_issue(block):
+            without_issue += 1
             continue
 
         notes = block.get("notes", "")
@@ -121,5 +128,6 @@ def run_disambiguation_after_human_annotation(
             not_found.append(conflict_id)
 
     print(f"Total conflicts updated: {conflicts_updated}")
+    print(f"Total conflicts pending without an issue (--no-issues): {without_issue}")
     print(f"Total conflicts not found in human annotations: {len(not_found)}")
     print(f"List of conflicts not found in human annotations: {not_found}")

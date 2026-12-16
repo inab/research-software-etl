@@ -236,15 +236,24 @@ async def test_no_llm_reuses_cached_decisions(monkeypatch, tmp_path, repos, clie
 
     _stub_proxy(monkeypatch, "different")
     first = await disambiguate_blocks(
-        conflicts_blocks_sets[0], blocks, config=config, run_id="r1",
-        clients=clients, repos=repos,
+        conflicts_blocks_sets[0],
+        blocks,
+        config=config,
+        run_id="r1",
+        clients=clients,
+        repos=repos,
     )
     config.disambiguated_blocks_path.write_text("")
 
     _proxy_must_not_run(monkeypatch)
     second = await disambiguate_blocks(
-        conflicts_blocks_sets[0], blocks, config=config, run_id="r2",
-        clients=clients, repos=repos, no_llm=True,
+        conflicts_blocks_sets[0],
+        blocks,
+        config=config,
+        run_id="r2",
+        clients=clients,
+        repos=repos,
+        no_llm=True,
     )
 
     assert second["ale/cmd"]["resolution"] == first["ale/cmd"]["resolution"]
@@ -262,16 +271,152 @@ async def test_normal_run_retries_llm_skipped_blocks(
 
     _proxy_must_not_run(monkeypatch)
     await disambiguate_blocks(
-        conflicts_blocks_sets[0], blocks, config=config, run_id="r",
-        clients=clients, repos=repos, no_llm=True,
+        conflicts_blocks_sets[0],
+        blocks,
+        config=config,
+        run_id="r",
+        clients=clients,
+        repos=repos,
+        no_llm=True,
     )
 
     _stub_proxy(monkeypatch, "different")
     result = await disambiguate_blocks(
-        conflicts_blocks_sets[0], blocks, config=config, run_id="r",
-        clients=clients, repos=repos,
+        conflicts_blocks_sets[0],
+        blocks,
+        config=config,
+        run_id="r",
+        clients=clients,
+        repos=repos,
     )
 
     assert result["ale/cmd"]["resolution"] != "llm_skipped"
     on_disk = load_dict_from_jsonl(config.disambiguated_blocks_path)
     assert on_disk["ale/cmd"]["resolution"] != "llm_skipped"
+
+
+def _counting_proxy(monkeypatch, verdict: str) -> list:
+    calls = []
+
+    def proxy(messages, clients, model_a, model_b):
+        calls.append(messages)
+        return {"verdict": verdict, "confidence": "high"}
+
+    monkeypatch.setattr(
+        "application.services.integration.disambiguation.pair_scoring.decision_agreement_proxy",
+        proxy,
+    )
+    return calls
+
+
+@pytest.mark.asyncio
+async def test_no_issues_keeps_a_disagreement_pending_without_an_issue(
+    monkeypatch, tmp_path, repos, clients
+):
+    """The models are asked as usual, but a disagreement opens no conflict file
+    or issue: the block is recorded, on disk too, as pending without an issue."""
+    calls = _counting_proxy(monkeypatch, "disagreement")
+    config = config_in(tmp_path)
+
+    result = await disambiguate_blocks(
+        conflicts_blocks_sets[0],
+        blocks,
+        config=config,
+        run_id="test-run",
+        clients=clients,
+        repos=repos,
+        no_issues=True,
+    )
+
+    assert calls, "--no-issues still asks the LLM"
+    assert not clients.github.commits
+    assert not clients.github.issues
+    record = result["ale/cmd"]
+    assert record["resolution"] == "manual_review_pending"
+    assert record["issue_created"] is False
+    on_disk = load_dict_from_jsonl(config.disambiguated_blocks_path)
+    assert on_disk["ale/cmd"]["issue_created"] is False
+
+
+@pytest.mark.asyncio
+async def test_no_issues_asks_about_each_disagreement_once(
+    monkeypatch, tmp_path, repos, clients
+):
+    """A disagreement is settled for the run, not retried round after round --
+    the LLM sees each pair exactly as often as in a run that opens issues."""
+    with_issues = _counting_proxy(monkeypatch, "disagreement")
+    await disambiguate_blocks(
+        conflicts_blocks_sets[0],
+        blocks,
+        config=config_in(tmp_path / "a"),
+        run_id="a",
+        clients=clients,
+        repos=repos,
+    )
+
+    without_issues = _counting_proxy(monkeypatch, "disagreement")
+    await disambiguate_blocks(
+        conflicts_blocks_sets[0],
+        blocks,
+        config=config_in(tmp_path / "b"),
+        run_id="b",
+        clients=clients,
+        repos=repos,
+        no_issues=True,
+    )
+
+    assert len(without_issues) == len(with_issues)
+
+
+@pytest.mark.asyncio
+async def test_no_issues_records_agreed_verdicts(monkeypatch, tmp_path, repos, clients):
+    """Only disagreements change: an agreed verdict resolves the block and is
+    cached, as in any run."""
+    _stub_proxy(monkeypatch, "different")
+    config = config_in(tmp_path)
+
+    result = await disambiguate_blocks(
+        conflicts_blocks_sets[0],
+        blocks,
+        config=config,
+        run_id="r",
+        clients=clients,
+        repos=repos,
+        no_issues=True,
+    )
+
+    assert result["ale/cmd"]["resolution"] != "manual_review_pending"
+    assert config.pair_decisions_path.read_text().strip()
+
+
+@pytest.mark.asyncio
+async def test_a_run_with_issues_reopens_blocks_left_without_one(
+    monkeypatch, tmp_path, repos, clients
+):
+    """Resuming a --no-issues run without the flag opens the issues it held back."""
+    config = config_in(tmp_path)
+    _stub_proxy(monkeypatch, "disagreement")
+
+    await disambiguate_blocks(
+        conflicts_blocks_sets[0],
+        blocks,
+        config=config,
+        run_id="r",
+        clients=clients,
+        repos=repos,
+        no_issues=True,
+    )
+    assert not clients.github.issues
+
+    result = await disambiguate_blocks(
+        conflicts_blocks_sets[0],
+        blocks,
+        config=config,
+        run_id="r",
+        clients=clients,
+        repos=repos,
+    )
+
+    assert clients.github.issues
+    assert result["ale/cmd"]["resolution"] == "manual_review_pending"
+    assert "issue_created" not in result["ale/cmd"]

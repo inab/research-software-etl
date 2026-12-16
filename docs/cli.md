@@ -13,7 +13,9 @@ Run the full ETL/integration pipeline, a partial pipeline, a single stage, or re
 * `--no-merge` — skip the `merge` stage.
 * `--no-human-updates` — skip the `human_updates` stage.
 * `--remove-opeb-metrics` — disable removal of OEB metrics.
-* `--dry-run-disambiguation` — run disambiguation without creating conflict files or GitHub issues.
+* `--dry-run-disambiguation` — run disambiguation without creating conflict files or GitHub issues. Conflicts the models disagree on are re-asked every round and left out of merge, so this is for testing only.
+* `--no-issues` — disambiguate with the LLM as usual, but open no conflict files or GitHub issues for curators. A conflict the models disagree on is recorded as `manual_review_pending` (with `issue_created: false`) and merge keeps its entries unmerged. A later run without the flag opens the issues. Use this for scheduled runs that should not create curation work.
+* `--no-llm` — do not call the LLM. Conflicts without a cached decision are recorded as `llm_skipped`, their entries kept unmerged, and `promote` is not run.
 * `--from-stage STAGE` — start the pipeline from this stage.
 * `--until STAGE` — run the pipeline until this stage, inclusive.
 * `--only STAGE` — run only one stage.
@@ -57,6 +59,9 @@ rsetl run --tag test-run --no-merge
 # Run until disambiguation
 rsetl run --until disambiguation --tag pre-human-review
 
+# Scheduled run: LLM disambiguation, no GitHub issues for curators
+rsetl run --no-issues
+
 # Run disambiguation in dry-run mode
 rsetl run --only disambiguation \
   --resume-run 20260428T090000Z-ab12cd-pre-human-review \
@@ -85,7 +90,8 @@ rsetl run --only similarity
 * The `remove_opeb_metrics`, `human_updates`, and `merge` stages can be skipped with their corresponding options.
 * `reindex` and `promote` are coupled to `merge`: they are skipped automatically under `--no-merge`, and a missing `OBSERVATORY_ADMIN_TOKEN` aborts the run **before** merge.
 * `rsetl run --only reindex` indexes the **live** collection instead — the repair for a collection that was promoted without indexes.
-* `--dry-run-disambiguation` only affects the `disambiguation` stage.
+* `--dry-run-disambiguation`, `--no-issues` and `--no-llm` act on the `disambiguation` stage; `--no-llm` also leaves out `promote`. The [Disambiguation modes](pipeline.md#disambiguation-modes-unresolved-blocks) table compares them.
+* Merge never drops a block that waits on a decision (`manual_review_pending`, `unclear`, `llm_skipped`): its undisputed entries become one tool, and each disputed entry a tool of its own, until a decision merges them. See [What merge builds](pipeline.md#what-merge-builds).
 
 ---
 

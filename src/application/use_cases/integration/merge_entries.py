@@ -60,21 +60,67 @@ def fetch_entry_from_db(entry_id, repos: Repositories):
     return repos.pretools.get_by_id(entry_id)
 
 
+# Resolutions whose block is settled: merge builds the tools they describe.
+RESOLVED = ("no_conflict", "merged", "partial", "partial_unclear")
+# Resolutions whose block still waits on a decision -- a curator (pending,
+# unclear) or the LLM (llm_skipped). Their entries are kept, unmerged.
+UNRESOLVED = ("manual_review_pending", "unclear", "llm_skipped")
+
+
+def entry_groups(key, value) -> list[tuple[str, list]]:
+    """
+    The tools one disambiguated block becomes, as ``(key, source ids)`` pairs.
+
+    - ``no_conflict`` / ``merged``: one tool from ``merged_entries``.
+    - ``partial``: that tool, plus one from ``unmerged_entries`` when it holds a
+      single id. Several unmerged ids go to a second round, which writes blocks
+      of their own.
+    - ``partial_unclear``: as ``partial``, plus one tool per ``unclear_entries`` id.
+    - Unresolved (``manual_review_pending``, ``unclear``, ``llm_skipped``): the
+      undisputed ``merged_entries`` as one tool, and every disputed id as a tool
+      of its own. Merging them could join two different tools; dropping them
+      would take tools off the live collection -- retiring their ids -- each run
+      a decision is still owed. Kept apart, the next run that has the decision
+      merges them, and identity carries over.
+
+    The keys are unique across the run: identity assignment uses them as a
+    stable tie-break.
+    """
+    resolution = value.get("resolution")
+    merged = list(value.get("merged_entries") or [])
+    unmerged = list(value.get("unmerged_entries") or [])
+    unclear = list(value.get("unclear_entries") or [])
+
+    groups = []
+    if merged:
+        groups.append((key, merged))
+
+    if resolution in ("partial", "partial_unclear") and len(unmerged) == 1:
+        groups.append((f"{key}#unmerged", unmerged))
+
+    if resolution == "partial_unclear":
+        groups.extend((f"{key}#{entry_id}", [entry_id]) for entry_id in unclear)
+    elif resolution in UNRESOLVED:
+        groups.extend(
+            (f"{key}#{entry_id}", [entry_id]) for entry_id in unmerged + unclear
+        )
+    elif resolution not in RESOLVED:
+        return []
+
+    return groups
+
+
 def collect_source_ids(disambiguated_blocks) -> set:
     """
     Every pretools id that ``build_entries`` will actually merge.
 
-    Mirrors the block-selection logic in ``build_entries`` so the preload fetches
+    Uses the same ``entry_groups`` as ``build_entries`` so the preload fetches
     exactly the entries that will be read -- no more, no less.
     """
     ids: set = set()
-    for value in disambiguated_blocks.values():
-        resolution = value.get("resolution")
-        if resolution not in ("no_conflict", "merged", "partial"):
-            continue
-        ids.update(value.get("merged_entries") or [])
-        if resolution == "partial" and len(value.get("unmerged_entries") or []) == 1:
-            ids.update(value.get("unmerged_entries") or [])
+    for key, value in disambiguated_blocks.items():
+        for _key, group in entry_groups(key, value):
+            ids.update(group)
     return ids
 
 
@@ -220,7 +266,7 @@ def merge_entries(entries_ids, pretools_by_id, repos: Repositories):
 
 def build_entries(disambiguated_blocks, pretools_by_id, repos: Repositories, summary):
     """
-    Merge every resolved block into a tool document, in memory.
+    Turn every block into its tool documents (see ``entry_groups``), in memory.
 
     Nothing is written yet: identity is assigned across the whole set at once (a
     block cannot know which previous tool it continues without seeing what the
@@ -233,38 +279,37 @@ def build_entries(disambiguated_blocks, pretools_by_id, repos: Repositories, sum
     than one round-trip per id.
     """
     entries = []
+    counters = {
+        "manual_review_pending": "n_pending",
+        "unclear": "n_unclear",
+        "llm_skipped": "n_llm_skipped",
+    }
 
     for key, value in disambiguated_blocks.items():
+        resolution = value.get("resolution")
         try:
-            resolution = value.get("resolution")
-
-            if resolution in ("no_conflict", "merged", "partial"):
-                merged_ids = value.get("merged_entries")
-                entry = merge_entries(merged_ids, pretools_by_id, repos)
-                entries.append((key, prepare_for_db(entry, merged_ids)))
+            groups = entry_groups(key, value)
+            for group_key, ids in groups:
+                entry = merge_entries(ids, pretools_by_id, repos)
+                entries.append((group_key, prepare_for_db(entry, ids)))
                 summary["n_inserted_entries"] += 1
-
-                if resolution == "partial" and len(value.get("unmerged_entries")) == 1:
-                    unmerged_ids = value.get("unmerged_entries")
-                    entry = merge_entries(unmerged_ids, pretools_by_id, repos)
-                    # A second tool out of the same block needs its own key.
-                    entries.append(
-                        (f"{key}#unmerged", prepare_for_db(entry, unmerged_ids))
-                    )
-                    summary["n_inserted_entries"] += 1
-
-                summary["n_processed"] += 1
-
-            elif resolution == "unclear":
-                summary["n_unclear"] += 1
-            elif resolution == "manual_review_pending":
-                summary["n_pending"] += 1
-            elif resolution == "llm_skipped":
-                summary["n_llm_skipped"] += 1
-
         except Exception:
             print(f"Error processing block {key}.")
             raise
+
+        if resolution in RESOLVED:
+            summary["n_processed"] += 1
+        elif resolution in UNRESOLVED:
+            summary[counters[resolution]] += 1
+            summary["n_kept_unmerged_entries"] += len(groups)
+        else:
+            # Never drop a block in silence: an unknown resolution used to.
+            summary["n_unknown_resolution"] += 1
+            logger.warning(
+                "Block %s has unknown resolution %r; its entries are left out.",
+                key,
+                resolution,
+            )
 
     return entries
 
@@ -323,12 +368,9 @@ def carry_identities_forward(entries, repos: Repositories):
 
 def merge_and_save_blocks(disambiguated_blocks_file, repos: Repositories):
     """
-    Merge entries if:
-        - resolution == merged or resolution == no_conflict:
-            - merge “merged entries”
-        - resolution == partial:
-            - merge “merged entries”
-            - save entry in “unmerge_entry” if len == 1
+    Build the tools of every disambiguated block (see ``entry_groups``):
+    resolved blocks are merged as decided; blocks still waiting on a decision
+    keep their undisputed entries merged and every disputed entry on its own.
 
     Entries are written to the staging collection, keeping the ids of the tools
     they continue. The live collection is untouched until the run is finalized.
@@ -350,6 +392,8 @@ def merge_and_save_blocks(disambiguated_blocks_file, repos: Repositories):
         "n_pending": 0,
         "n_unclear": 0,
         "n_llm_skipped": 0,
+        "n_kept_unmerged_entries": 0,
+        "n_unknown_resolution": 0,
     }
 
     entries = build_entries(disambiguated_blocks, pretools_by_id, repos, summary)

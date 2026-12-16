@@ -50,6 +50,7 @@ async def run_second_round(
     repos,
     dry_run,
     no_llm=False,
+    no_issues=False,
 ):
     """
     Loads existing disambiguation results and conflict blocks,
@@ -93,6 +94,7 @@ async def run_second_round(
         repos,
         dry_run=dry_run,
         no_llm=no_llm,
+        no_issues=no_issues,
     )
 
     print("✅ Second round of disambiguation completed.")
