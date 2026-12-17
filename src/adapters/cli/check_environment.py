@@ -70,14 +70,14 @@ def check_mongo() -> bool:
 
 
 def check_http_service(
-    name: str, url: str, headers: dict | None = None, path: str = "/"
+    name: str, url: str, headers: dict | None = None, path: str = "/", timeout: float = 5
 ) -> bool:
     try:
         if not url:
             _warn_status(name, "URL not configured")
             return False
         endpoint = urljoin(url, path)
-        r = requests.get(endpoint, headers=headers or {}, timeout=5)
+        r = requests.get(endpoint, headers=headers or {}, timeout=timeout)
         r.raise_for_status()
         _print_status(name, True, f"reachable ({r.status_code})")
         return True
@@ -111,7 +111,7 @@ def main() -> None:
     # --- Europe PMC ---
     epmc_url = os.getenv("EUROPE_PMC_API_URL", "https://www.ebi.ac.uk")
     check_http_service(
-        "Europe PMC", epmc_url, path="/europepmc/webservices/rest/search?query=p53"
+        "Europe PMC", epmc_url, path="/europepmc/webservices/rest/search?query=p53", timeout=10
     )
 
     # --- Semantic Scholar ---
