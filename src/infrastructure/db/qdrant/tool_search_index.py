@@ -161,7 +161,11 @@ class QdrantToolSearchIndex:
     ) -> None:
         """``vectors=None`` for sparse-only points."""
         structs = []
-        dense: Sequence[Optional[Sequence[float]]] = vectors or [None] * len(points)
+        # Not `vectors or ...`: the embedder returns a numpy array, whose truth
+        # value is ambiguous.
+        dense: Sequence[Optional[Sequence[float]]] = (
+            vectors if vectors is not None else [None] * len(points)
+        )
         for point, vector in zip(points, dense):
             named: dict = {}
             if vector is not None:
